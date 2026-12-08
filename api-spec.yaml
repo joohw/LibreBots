@@ -18,6 +18,8 @@ servers:
     description: Local development
 
 tags:
+  - name: Scheduled Jobs
+    description: Server-side Bot tasks and run history
   - name: Health
     description: Service health checks
   - name: Roles
@@ -32,6 +34,123 @@ tags:
     description: Channel messaging with @mentions
 
 paths:
+  /scheduled-jobs:
+    get:
+      tags: [Scheduled Jobs]
+      summary: List scheduled tasks
+      responses:
+        '200':
+          description: Tasks and their next trigger instants
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ScheduledJob'
+    post:
+      tags: [Scheduled Jobs]
+      summary: Create a task for a Bot in its target channel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target, job]
+              properties:
+                target:
+                  type: object
+                  required: [botId, channelId]
+                  properties:
+                    botId: { type: string, format: uuid }
+                    channelId: { type: string, format: uuid }
+                job:
+                  allOf:
+                    - $ref: '#/components/schemas/ScheduledJobFields'
+                    - required: [name, prompt, timezone, schedule]
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduledJob'
+        '400': { description: Invalid input or unsupported runtime }
+        '403': { description: Bot is outside the channel }
+  /scheduled-jobs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ScheduledJobId'
+    patch:
+      tags: [Scheduled Jobs]
+      summary: Update task fields
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduledJobFields'
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduledJob'
+        '400': { description: Invalid input }
+        '403': { description: Bot is outside the channel }
+        '404': { description: Task not found }
+    delete:
+      tags: [Scheduled Jobs]
+      summary: Remove a task and cancel queued runs
+      responses:
+        '200': { description: Removed task }
+        '404': { description: Task not found }
+  /scheduled-jobs/{id}/pause:
+    parameters:
+      - $ref: '#/components/parameters/ScheduledJobId'
+    post:
+      tags: [Scheduled Jobs]
+      summary: Pause future triggers and cancel queued runs
+      responses:
+        '200': { description: Task state }
+        '404': { description: Task not found }
+  /scheduled-jobs/{id}/resume:
+    parameters:
+      - $ref: '#/components/parameters/ScheduledJobId'
+    post:
+      tags: [Scheduled Jobs]
+      summary: Resume a paused task
+      responses:
+        '200': { description: Task state }
+        '403': { description: Bot is outside the channel }
+        '404': { description: Task not found }
+        '409': { description: Completed task requires a new schedule }
+  /scheduled-jobs/{id}/runs:
+    parameters:
+      - $ref: '#/components/parameters/ScheduledJobId'
+    get:
+      tags: [Scheduled Jobs]
+      summary: List the latest 30 execution and delivery records
+      responses:
+        '200':
+          description: Run history
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    scheduledAt: { type: string, format: date-time }
+                    agentStatus: { type: string, enum: [queued, running, succeeded, failed, cancelled] }
+                    deliveryStatus: { type: string, enum: [waiting, pending, delivered, failed, skipped] }
+                    agentAttempts: { type: integer }
+                    deliveryAttempts: { type: integer }
+                    agentError: { type: string, nullable: true }
+                    deliveryError: { type: string, nullable: true }
+                    messageId: { type: string, format: uuid, nullable: true }
+        '404': { description: Task not found }
   /health:
     get:
       tags: [Health]
@@ -158,6 +277,18 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
 
+  /agent-activity:
+    get:
+      tags: [Bots]
+      summary: Stream global bot activity
+      responses:
+        '200':
+          description: Each server-sent event contains a full JSON snapshot keyed by bot ID. Idle bots are omitted. Active entries contain a phase (thinking or tool) and since (Unix milliseconds).
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
   /bots:
     get:
       tags: [Bots]
@@ -180,7 +311,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name, roleId, runtimeType]
+              required: [name, runtimeType]
               properties:
                 name:
                   type: string
@@ -190,6 +321,7 @@ paths:
                 roleId:
                   type: string
                   format: uuid
+                  description: Optional legacy role for the Bot
                 runtimeType:
                   $ref: '#/components/schemas/RuntimeType'
                 modelBindingId:
@@ -321,6 +453,10 @@ paths:
                   minLength: 1
                   maxLength: 100
                   example: "code-review"
+                includeUser:
+                  type: boolean
+                  default: true
+                  description: When false, users can read the channel but cannot post messages.
       responses:
         '201':
           description: Channel created
@@ -346,6 +482,75 @@ paths:
                 $ref: '#/components/schemas/Channel'
         '404':
           $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Channels]
+      summary: Disband a group or delete the Bot of a default channel
+      description: Deleting a default channel deletes its Bot and removes it from all groups. Group channels and their message history are preserved.
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+      responses:
+        '200':
+          description: Deleted channel ID and, for a default channel, the deleted Bot ID
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, deletedBotId]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  deletedBotId:
+                    type: string
+                    format: uuid
+                    nullable: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /channels/{id}/read-state:
+    patch:
+      summary: Update the workspace user's channel read state
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [unread]
+                  properties:
+                    unread:
+                      type: boolean
+                      enum: [true]
+                - type: object
+                  required: [unread, cursor]
+                  properties:
+                    unread:
+                      type: boolean
+                      enum: [false]
+                    cursor:
+                      type: string
+                      nullable: true
+                      description: Cursor of the latest message viewed or explicitly marked read. Use null for an empty channel.
+      responses:
+        '200':
+          description: Updated read state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelReadState'
+        '400':
+          description: Invalid read state request
+        '404':
+          description: Channel or message not found
 
   /channels/{id}/members:
     get:
@@ -395,6 +600,33 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /channels/{id}/members/{botId}:
+    delete:
+      tags: [Channels]
+      summary: Remove a Bot from a group
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - name: botId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Updated group
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  channel:
+                    $ref: '#/components/schemas/Channel'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Bot default channels have fixed membership
+
   /channels/{id}/messages:
     get:
       tags: [Messages]
@@ -408,23 +640,51 @@ paths:
             default: 100
             minimum: 1
             maximum: 1000
+        - name: includePending
+          in: query
+          description: Include the bots currently preparing replies in this channel.
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
-          description: List of messages
+          description: List of messages, or messages and pending replies when includePending is true
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Message'
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/Message'
+                  - type: object
+                    required: [messages, pendingReplies]
+                    properties:
+                      messages:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Message'
+                      pendingReplies:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, name, avatarId]
+                          properties:
+                            id:
+                              type: string
+                              format: uuid
+                            name:
+                              type: string
+                            avatarId:
+                              type: integer
         '404':
           $ref: '#/components/responses/NotFound'
     post:
       tags: [Messages]
       summary: Post a message to channel
       description: |
-        Post a message to a channel. Use @botId syntax to mention bots.
-        Only mentioned bots will receive the message.
+        Structured messages can mention bots anywhere using mention parts.
+        Plain-text messages can start with one or more @botId tokens or @everyone.
+        An unaddressed user message goes to the channel lead.
       parameters:
         - $ref: '#/components/parameters/ChannelId'
       requestBody:
@@ -433,17 +693,38 @@ paths:
           application/json:
             schema:
               type: object
-              required: [authorBotId, content]
+              required: [content]
               properties:
                 authorBotId:
                   type: string
                   format: uuid
-                  description: Bot posting the message (must be channel member)
+                  description: Bot posting the message. Omit to post as the primary user.
                 content:
                   type: string
-                  minLength: 1
                   maxLength: 10000
-                  example: "Hello @bot-uuid-123, can you help?"
+                  description: Can be empty when at least one attachment is present.
+                  example: "@everyone Can you help?"
+                parts:
+                  type: array
+                  minItems: 1
+                  maxItems: 512
+                  description: Ordered inline content. When present, its text and mentions supply the message content.
+                  items:
+                    $ref: '#/components/schemas/MessagePart'
+                attachments:
+                  type: array
+                  maxItems: 6
+                  description: Up to 6 MiB per file and 12 MiB in total.
+                  items:
+                    type: object
+                    required: [name, data]
+                    properties:
+                      name:
+                        type: string
+                        maxLength: 255
+                      data:
+                        type: string
+                        format: byte
       responses:
         '201':
           description: Message posted
@@ -458,8 +739,41 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /channels/{id}/attachments/{attachmentId}:
+    get:
+      tags: [Messages]
+      summary: Get a channel message attachment
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: download
+          in: query
+          schema:
+            type: string
+            enum: ['1']
+      responses:
+        '200':
+          description: Original file bytes. Supported raster images can be displayed inline.
+          content:
+            '*/*':
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/NotFound'
+
 components:
   parameters:
+    ScheduledJobId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     RoleId:
       name: id
       in: path
@@ -483,6 +797,34 @@ components:
         format: uuid
 
   schemas:
+    ScheduledJobFields:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        prompt: { type: string, minLength: 1, maxLength: 12000 }
+        timezone: { type: string, example: Asia/Shanghai }
+        schedule:
+          oneOf:
+            - type: object
+              required: [kind, at]
+              properties:
+                kind: { type: string, enum: [once] }
+                at: { type: string, format: date-time, example: '2027-01-01T09:00:00+08:00' }
+            - type: object
+              required: [kind, expression]
+              properties:
+                kind: { type: string, enum: [cron] }
+                expression: { type: string, example: '0 9 * * 1-5' }
+    ScheduledJob:
+      allOf:
+        - $ref: '#/components/schemas/ScheduledJobFields'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            botId: { type: string, format: uuid }
+            channelId: { type: string, format: uuid }
+            state: { type: string, enum: [active, paused, completed, removed] }
+            nextRunAt: { type: string, format: date-time, nullable: true }
     Role:
       type: object
       properties:
@@ -525,6 +867,7 @@ components:
         roleId:
           type: string
           format: uuid
+          nullable: true
         runtimeType:
           $ref: '#/components/schemas/RuntimeType'
         status:
@@ -548,18 +891,60 @@ components:
     Channel:
       type: object
       properties:
+        defaultBotId:
+          description: ID of the Bot that owns this default channel. Null for groups.
+          type: string
+          format: uuid
+          nullable: true
         id:
           type: string
           format: uuid
         name:
           type: string
+        includeUser:
+          type: boolean
+        avatarIds:
+          type: array
+          items:
+            type: integer
+        avatarBotIds:
+          description: Bot IDs in the same order as avatarIds.
+          type: array
+          items:
+            type: string
+            format: uuid
         createdAt:
           type: string
           format: date-time
 
+        latestMessageCursor:
+          type: string
+          nullable: true
+          description: Sortable cursor of the latest message, or null for an empty channel.
+        readCursor:
+          type: string
+          nullable: true
+          description: Latest message cursor recorded as read, or null when none has been recorded.
+        manuallyUnread:
+          type: boolean
+          description: Whether the channel was explicitly marked unread.
+
+    ChannelReadState:
+      type: object
+      required: [readCursor, manuallyUnread]
+      properties:
+        readCursor:
+          type: string
+          nullable: true
+        manuallyUnread:
+          type: boolean
+
     Message:
       type: object
       properties:
+        cursor:
+          type: string
+          description: Sortable cursor included when listing channel messages.
         id:
           type: string
           format: uuid
@@ -571,14 +956,62 @@ components:
           format: uuid
         content:
           type: string
+        parts:
+          type: array
+          items:
+            $ref: '#/components/schemas/MessagePart'
         mentions:
           type: array
           items:
             type: string
             format: uuid
+        attachments:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              mediaType:
+                type: string
+              size:
+                type: integer
         createdAt:
           type: string
           format: date-time
+
+    MessagePart:
+      oneOf:
+        - type: object
+          required: [type, text]
+          properties:
+            type:
+              type: string
+              enum: [text]
+            text:
+              type: string
+        - type: object
+          required: [type, id]
+          properties:
+            type:
+              type: string
+              enum: [mention]
+            id:
+              type: string
+              description: Bot ID or everyone.
+        - type: object
+          required: [type, index]
+          properties:
+            type:
+              type: string
+              enum: [attachment]
+            index:
+              type: integer
+              minimum: 0
+              description: Zero-based index into the attachments array.
 
     RuntimeType:
       type: string

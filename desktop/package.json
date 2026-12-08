@@ -1,0 +1,14 @@
+{
+  "name": "librebots-desktop",
+  "private": true,
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1"
+  }
+}

@@ -1,13 +1,20 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
+import { I18nProvider } from './i18n'
 import App from './App'
+import { initializeAppearance } from './lib/appearance'
+import { AgentActivityProvider } from './lib/agent-activity'
 import './index.css'
+
+initializeAppearance()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <I18nProvider>
+      <BrowserRouter>
+        <AgentActivityProvider><App /></AgentActivityProvider>
+      </BrowserRouter>
+    </I18nProvider>
   </React.StrictMode>,
 )

@@ -6,6 +6,7 @@ import { createRedisClient } from './services/redis';
 import { BotOrchestrator } from './services/orchestrator';
 import { createRoutes } from './routes';
 import { redactSecrets } from './utils/logger';
+import { startScheduler } from './services/scheduler';
 
 const logger = pino({
   transport: {
@@ -33,13 +34,20 @@ async function main() {
   const port = parseInt(process.env.API_PORT || '3000');
 
   app.use(cors());
-  app.use(express.json());
+  const parseJson = express.json();
+  const parseMessage = express.json({ limit: '17mb' });
+  app.use((req, res, next) => {
+    const parser = req.method === 'POST' && /^\/api\/channels\/[^/]+\/messages\/?$/.test(req.path)
+      ? parseMessage : parseJson;
+    parser(req, res, next);
+  });
 
   const db = new DatabaseClient();
   const redis = await createRedisClient();
   const orchestrator = new BotOrchestrator(db, redis, logger);
 
   await orchestrator.initialize();
+  const stopScheduler = startScheduler(orchestrator, logger);
 
   app.use((req, res, next) => {
     logger.info({ req });
@@ -61,6 +69,7 @@ async function main() {
 
   process.on('SIGTERM', async () => {
     logger.info('SIGTERM received, shutting down gracefully');
+    await stopScheduler();
     await orchestrator.shutdown();
     await db.close();
     await redis.quit();

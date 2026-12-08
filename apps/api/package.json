@@ -9,21 +9,24 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@multi-agent/shared": "*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@multi-agent/database": "*",
-    "express": "^4.18.2",
+    "@multi-agent/shared": "*",
     "cors": "^2.8.5",
-    "redis": "^4.6.11",
+    "cron-parser": "^5.5.0",
+    "dockerode": "^4.0.0",
+    "express": "^4.18.2",
     "pino": "^8.17.1",
     "pino-pretty": "^10.3.1",
-    "dockerode": "^4.0.0",
+    "redis": "^4.6.11",
     "zod": "^3.22.4"
   },
   "devDependencies": {
-    "@types/express": "^4.17.21",
     "@types/cors": "^2.8.17",
+    "@types/dockerode": "^4.0.2",
+    "@types/express": "^4.17.21",
     "@types/node": "^20.10.0",
-    "typescript": "^5.3.3",
-    "ts-node": "^10.9.2"
+    "ts-node": "^10.9.2",
+    "typescript": "^5.3.3"
   }
 }

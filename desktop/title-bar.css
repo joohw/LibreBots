@@ -1,0 +1,93 @@
+:root {
+  --desktop-drag-height: max(48px, env(titlebar-area-height, 34px));
+  --desktop-trailing-controls: calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%));
+}
+
+.settings-sidebar,
+.settings-dialog-panel {
+  border-top: var(--desktop-drag-height) solid transparent;
+}
+
+.settings-dialog::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: var(--desktop-leading-controls, 0px);
+  right: var(--desktop-trailing-controls);
+  height: var(--desktop-drag-height);
+  -webkit-app-region: drag;
+}
+
+.settings-sidebar-row {
+  -webkit-app-region: no-drag;
+}
+
+/* The full-window settings portal owns the drag region while it is open. */
+body:has(.settings-dialog) #root .sidebar-brand,
+body:has(.settings-dialog) #root .main-content::before,
+body:has(:is(.settings-dialog, .chat-detail-panel)) #root .chat-agent-header,
+body:has(:is(.settings-dialog, .chat-detail-panel)) #root .chat-agent-trigger {
+  -webkit-app-region: unset;
+}
+
+#root .sidebar-brand {
+  padding-left: max(0.75rem, var(--desktop-leading-controls, 0px));
+  -webkit-app-region: drag;
+}
+
+#root .sidebar-actions {
+  -webkit-app-region: no-drag;
+}
+
+#root .chat-agent-header {
+  -webkit-app-region: drag;
+}
+
+#root .chat-agent-trigger {
+  -webkit-app-region: no-drag;
+}
+
+@media (min-width: 641px) {
+  #root .main-content:has(.chat-agent-header)::before {
+    content: none;
+  }
+
+  #root .chat-agent-lane {
+    max-width: calc(100% - var(--desktop-trailing-controls));
+    margin-left: clamp(0px,
+      (100% - var(--chat-lane-width)) / 2,
+      100% - var(--desktop-trailing-controls) - var(--chat-lane-width));
+  }
+}
+
+#root .main-content:not(:has(.channel-chat)) {
+  padding-top: max(clamp(0.75rem, 4vw, 3rem), var(--desktop-drag-height));
+}
+
+#root .main-content::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: max(clamp(123.2px, 29.7vw, 299.2px), var(--desktop-leading-controls, 0px));
+  right: var(--desktop-trailing-controls);
+  height: var(--desktop-drag-height);
+  -webkit-app-region: drag;
+}
+
+@media (max-width: 640px) {
+  #root .main-content:has(.channel-chat) {
+    padding-top: var(--desktop-drag-height);
+  }
+
+  .settings-dialog-panel {
+    border-top: 0;
+  }
+
+  #root .sidebar-brand {
+    padding-right: calc(0.75rem + var(--desktop-trailing-controls));
+  }
+
+  #root .main-content::before {
+    left: var(--desktop-leading-controls, 0px);
+  }
+}

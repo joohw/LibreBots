@@ -61,8 +61,11 @@ chmod +x build-echo-runtime.sh
 ./build-echo-runtime.sh
 cd ..
 
-# Start all services
+# Start the headless platform and its API
 docker compose up -d
+
+# Optional: serve the Web UI and proxy /api to the API service
+docker compose --profile web up -d --build web
 
 # Check logs
 docker compose logs -f
@@ -71,10 +74,12 @@ docker compose logs -f
 Services will be available at:
 服务将在以下地址可用：
 
-- **Web UI**: http://localhost:5173
+- **Web UI** (optional): http://localhost:5173
 - **API**: http://localhost:3000
 - **Magpie Web**: http://localhost:3430
 - **Magpie Gateway**: http://localhost:3425
+
+可以在浏览器或 [Electron 桌面端](desktop/README.md) 打开 Web 地址。[Expo 客户端](expo/README.md) 的原生频道列表和聊天通过 API 连接服务器。客户端关闭后，服务器上的 Bot、定时任务和 API 继续运行。
 
 ### 3. Configure Magpie / 配置 Magpie
 
@@ -161,6 +166,16 @@ Before OpenCode bots can make LLM calls, configure Magpie:
 **注意**：只有被提及的机器人才会接收和响应消息。
 
 ---
+
+## Scheduled Bot tasks / Bot 定时任务
+
+打开 **设置 → 定时任务** 选择 Bot 和频道，或在该频道直接要求指定 Bot 管理自己的任务。提示词应包含每次执行所需的完整信息。API 使用 [定时任务接口](./api-spec.yaml)。
+
+- 单次任务使用带 UTC 偏移的时间戳，例如 `2027-01-01T09:00:00+08:00`。周期任务使用五字段 Cron 和 IANA 时区，例如 `0 9 * * 1-5` 配合 `Asia/Shanghai`。周期计算沿用该时区的夏令时规则。数据库按绝对时间保存触发点。
+- 网页关闭后，API 常驻进程继续调度。API 停机后，过期的单次任务在恢复时补跑。周期任务合并停机期间错过的触发点，执行一次最早尚未处理的到期项，再推进到当前时间之后的下一次。
+- 暂停或移除任务会取消尚未认领的执行。已开始的执行可以完成并投递。恢复周期任务从下一次未来触发开始，恢复已过期且尚未触发的单次任务会立即补跑。
+- 执行记录单独显示 Agent 和结果投递状态。可恢复失败分阶段最多尝试三次。进程在 Agent 完成与保存输出之间退出时，租约恢复可能重跑该 Agent，任务提示词应考虑外部副作用。频道消息与投递状态在同一数据库事务中提交。
+- 定时任务使用 Echo、Codex、Claude Code 和 OpenCode 的消息驱动执行方式。Bot 必须有目标频道权限。调度与聊天共享单个 API 进程的频道队列。
 
 ## Architecture / 架构
 

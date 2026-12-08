@@ -1,42 +1,42 @@
-import React, { useState, useEffect } from 'react';
+import { useI18n, translateError } from '@/i18n';
+import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import React, { useId, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api';
+import { api, type Channel, type OnChannelCreated } from '../api';
 
-export default function ChannelsPage() {
-  const [channels, setChannels] = useState<any[]>([]);
+export default function ChannelsPage({ channels, onChannelCreated, botRevision }: {
+  channels: Channel[];
+  onChannelCreated: OnChannelCreated;
+  botRevision: number;
+}) {
+  const { t } = useI18n();
+  const formId = useId();
   const [bots, setBots] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState('');
+  const [includeUser, setIncludeUser] = useState(true);
   const [selectedChannel, setSelectedChannel] = useState('');
   const [selectedBot, setSelectedBot] = useState('');
 
   useEffect(() => {
-    loadAll();
-  }, []);
-
-  async function loadAll() {
-    try {
-      const [channelsData, botsData] = await Promise.all([
-        api.channels.list(),
-        api.bots.list(),
-      ]);
-      setChannels(channelsData);
-      setBots(botsData);
-    } catch (err) {
-      console.error('Failed to load data:', err);
-    }
-  }
+    api.bots.list().then(setBots).catch((err) => console.error('Failed to load bots:', err));
+  }, [botRevision]);
 
   async function handleCreateChannel(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
 
     try {
-      await api.channels.create({ name });
+      const channel = await api.channels.create({ name, includeUser });
+      onChannelCreated(channel);
       setName('');
-      await loadAll();
+      setIncludeUser(true);
     } catch (err) {
-      alert('Failed to create channel: ' + err);
+      alert(translateError(t, 'channels.createError', err));
     } finally {
       setLoading(false);
     }
@@ -47,12 +47,13 @@ export default function ChannelsPage() {
     setLoading(true);
 
     try {
-      await api.channels.addMember(selectedChannel, selectedBot);
+      const { channel } = await api.channels.addMember(selectedChannel, selectedBot);
+      onChannelCreated(channel);
       setSelectedChannel('');
       setSelectedBot('');
-      alert('Bot added to channel successfully!');
+      alert(t('channels.addSuccess'));
     } catch (err) {
-      alert('Failed to add bot to channel: ' + err);
+      alert(translateError(t, 'channels.addError', err));
     } finally {
       setLoading(false);
     }
@@ -61,85 +62,90 @@ export default function ChannelsPage() {
   return (
     <div>
       <div className="page-header">
-        <h2>Channels</h2>
-        <p>Create channels and manage bot memberships</p>
+        <h2>{t('channels.title')}</h2>
+        <p>{t('channels.description')}</p>
       </div>
 
-      <div className="card">
-        <h3>Create New Channel</h3>
+      <Card className="settings-card">
+        <h3>{t('channels.new')}</h3>
         <form onSubmit={handleCreateChannel}>
           <div className="form-group">
-            <label>Channel Name</label>
-            <input
+            <Label htmlFor={formId + '-ChannelName'}>{t('channels.name')}</Label>
+            <Input id={formId + '-ChannelName'}
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., code-review"
+              placeholder={t('channels.nameExample')}
               required
             />
           </div>
-          <button type="submit" className="btn btn-primary" disabled={loading}>
-            {loading ? 'Creating...' : 'Create Channel'}
-          </button>
+          <div className="mb-4 flex items-center gap-2">
+            <input id={formId + '-IncludeUser'} type="checkbox" checked={includeUser}
+              onChange={(event) => setIncludeUser(event.target.checked)} />
+            <Label htmlFor={formId + '-IncludeUser'}>{t('channels.includeUser')}</Label>
+          </div>
+          <Button type="submit" disabled={loading}>
+            {loading ? t('common.creating') : t('channels.create')}
+          </Button>
         </form>
-      </div>
+      </Card>
 
-      <div className="card">
-        <h3>Add Bot to Channel</h3>
+      <Card className="settings-card">
+        <h3>{t('channels.addBot')}</h3>
         <form onSubmit={handleAddMember}>
           <div className="form-group">
-            <label>Channel</label>
-            <select
+            <Label htmlFor={formId + '-Channel'}>{t('channels.channel')}</Label>
+            <NativeSelect id={formId + '-Channel'}
               value={selectedChannel}
               onChange={(e) => setSelectedChannel(e.target.value)}
               required
             >
-              <option value="">Select a channel...</option>
-              {channels.map((channel) => (
-                <option key={channel.id} value={channel.id}>
+              <NativeSelectOption value="">{t('channels.selectChannel')}</NativeSelectOption>
+              {channels.filter((channel) => !channel.defaultBotId).map((channel) => (
+                <NativeSelectOption key={channel.id} value={channel.id}>
                   {channel.name}
-                </option>
+                </NativeSelectOption>
               ))}
-            </select>
+            </NativeSelect>
           </div>
           <div className="form-group">
-            <label>Bot</label>
-            <select
+            <Label htmlFor={formId + '-Bot'}>{t('channels.bot')}</Label>
+            <NativeSelect id={formId + '-Bot'}
               value={selectedBot}
               onChange={(e) => setSelectedBot(e.target.value)}
               required
             >
-              <option value="">Select a bot...</option>
+              <NativeSelectOption value="">{t('channels.selectBot')}</NativeSelectOption>
               {bots.map((bot) => (
-                <option key={bot.id} value={bot.id}>
+                <NativeSelectOption key={bot.id} value={bot.id}>
                   {bot.name}
-                </option>
+                </NativeSelectOption>
               ))}
-            </select>
+            </NativeSelect>
           </div>
-          <button type="submit" className="btn btn-primary" disabled={loading}>
-            {loading ? 'Adding...' : 'Add Bot to Channel'}
-          </button>
+          <Button type="submit" disabled={loading}>
+            {loading ? t('channels.adding') : t('channels.addBot')}
+          </Button>
         </form>
-      </div>
+      </Card>
 
-      <div className="card">
-        <h3>All Channels</h3>
+      <Card className="settings-card">
+        <h3>{t('channels.all')}</h3>
         {channels.length === 0 ? (
-          <p>No channels yet. Create one above!</p>
+          <p>{t('channels.emptyCreate')}</p>
         ) : (
           channels.map((channel) => (
             <div key={channel.id} className="list-item">
               <div>
                 <strong>{channel.name}</strong>
               </div>
-              <Link to={`/channels/${channel.id}`} className="btn btn-primary">
-                Open Chat
-              </Link>
+              <Button asChild variant="outline">
+                <Link to={`/channels/${channel.id}`}>{t('channels.openChat')}</Link>
+              </Button>
             </div>
           ))
         )}
-      </div>
+      </Card>
     </div>
   );
 }

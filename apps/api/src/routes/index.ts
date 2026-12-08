@@ -1,13 +1,19 @@
-import { Router } from 'express';
+import { Router, type Request, type RequestHandler } from 'express';
 import { Logger } from 'pino';
 import { DatabaseClient, RoleRepository, BotRepository, ChannelRepository, MessageRepository, ModelBindingRepository } from '@multi-agent/database';
+import { z } from 'zod';
 import { BotOrchestrator } from '../services/orchestrator';
+import { parseChannelMessage } from '../services/channel-routing';
+import { decodeAttachments } from '../services/message-attachments';
+import { configuredMagpieGateway } from '../services/runtimes/magpie';
 import { MessageBus } from '../services/redis';
 import {
   CreateRoleSchema,
   CreateBotSchema,
   CreateChannelSchema,
+  RenameChannelSchema,
   AddChannelMemberSchema,
+  BotAvatarSchema,
   PostMessageSchema,
   CreateModelBindingSchema
 } from '@multi-agent/shared';
@@ -21,6 +27,25 @@ export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, 
   const channelRepo = new ChannelRepository(pool);
   const messageRepo = new MessageRepository(pool);
   const modelBindingRepo = new ModelBindingRepository(pool);
+
+  const scheduled = (build: (req: Request) => unknown, status = 200): RequestHandler =>
+    async (req, res, next) => {
+      try {
+        res.status(status).json(await orchestrator.scheduledJobs.manage(build(req)));
+      } catch (error) {
+        if (error instanceof z.ZodError) return res.status(400).json({ error: error.issues.map((issue) => issue.message).join(', ') });
+        next(error);
+      }
+    };
+  router.get('/scheduled-jobs', scheduled(() => ({ action: 'list' })));
+  router.post('/scheduled-jobs', scheduled((req) => ({ action: 'create',
+    target: req.body?.target, job: req.body?.job
+  }), 201));
+  router.patch('/scheduled-jobs/:id', scheduled((req) => ({ action: 'update', id: req.params.id, job: req.body })));
+  router.delete('/scheduled-jobs/:id', scheduled((req) => ({ action: 'remove', id: req.params.id })));
+  router.post('/scheduled-jobs/:id/pause', scheduled((req) => ({ action: 'pause', id: req.params.id })));
+  router.post('/scheduled-jobs/:id/resume', scheduled((req) => ({ action: 'resume', id: req.params.id })));
+  router.get('/scheduled-jobs/:id/runs', scheduled((req) => ({ action: 'runs', id: req.params.id })));
 
   router.get('/health', (req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -63,7 +88,7 @@ export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, 
       const binding = await modelBindingRepo.create(
         data.name,
         data.magpieModelId,
-        data.magpieGatewayUrl
+        data.magpieGatewayUrl ?? configuredMagpieGateway()
       );
       res.status(201).json(binding);
     } catch (err) {
@@ -82,12 +107,19 @@ export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, 
 
   router.post('/bots', async (req, res, next) => {
     try {
-      const data = CreateBotSchema.parse(req.body);
+      const request = CreateBotSchema.safeParse(req.body);
+      if (!request.success) return res.status(400).json({ error: request.error.issues[0].message });
+      const data = request.data;
+      const welcomeMessage = req.acceptsLanguages('en', 'zh-CN') === 'zh-CN'
+        ? `你好，我是${data.name}。有什么我可以帮你的吗？`
+        : undefined;
       const bot = await botRepo.create(
         data.name,
         data.roleId,
         data.runtimeType,
-        data.modelBindingId
+        data.modelBindingId,
+        data.avatarId,
+        welcomeMessage
       );
       res.status(201).json(bot);
     } catch (err) {
@@ -104,12 +136,41 @@ export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, 
     }
   });
 
+  router.get('/agent-activity', (_req, res) => {
+    res.set({
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders();
+    const unsubscribe = orchestrator.agentActivity.subscribe((snapshot) => {
+      res.write(`data: ${snapshot}\n\n`);
+    });
+    const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 15000);
+    res.on('close', () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
+  });
+
   router.get('/bots/:id', async (req, res, next) => {
     try {
       const bot = await botRepo.findById(req.params.id);
       if (!bot) {
         return res.status(404).json({ error: 'Bot not found' });
       }
+      res.json(bot);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/bots/:id/avatar', async (req, res, next) => {
+    try {
+      const avatarId = BotAvatarSchema.safeParse(req.body?.avatarId);
+      if (!avatarId.success) return res.status(400).json({ error: 'Select an available avatar preset' });
+      const bot = await botRepo.updateAvatar(req.params.id, avatarId.data);
+      if (!bot) return res.status(404).json({ error: 'Bot not found' });
       res.json(bot);
     } catch (err) {
       next(err);
@@ -146,7 +207,7 @@ export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, 
   router.post('/channels', async (req, res, next) => {
     try {
       const data = CreateChannelSchema.parse(req.body);
-      const channel = await channelRepo.create(data.name);
+      const channel = await channelRepo.create(data.name, data.includeUser);
       res.status(201).json(channel);
     } catch (err) {
       next(err);
@@ -174,11 +235,119 @@ export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, 
     }
   });
 
+  router.patch('/channels/:id/name', async (req, res, next) => {
+    const data = RenameChannelSchema.safeParse(req.body);
+    if (!data.success || !z.string().uuid().safeParse(req.params.id).success) {
+      return res.status(400).json({ error: 'Enter a channel name between 1 and 100 characters' });
+    }
+    try {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const channels = new ChannelRepository(client);
+        const channel = await channels.rename(req.params.id, data.data.name, data.data.renameBot);
+        await client.query('COMMIT');
+        if (!channel) return res.status(404).json({ error: 'Channel not found' });
+        res.json(channel);
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/channels/:id/read-state', async (req, res, next) => {
+    const data = z.discriminatedUnion('unread', [
+      z.object({ unread: z.literal(true) }).strict(),
+      z.object({
+        unread: z.literal(false),
+        cursor: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/).nullable(),
+      }).strict(),
+    ]).safeParse(req.body);
+    if (!data.success || !z.string().uuid().safeParse(req.params.id).success) {
+      return res.status(400).json({ error: 'Invalid channel read state' });
+    }
+    try {
+      const state = await channelRepo.updateReadState(
+        req.params.id, data.data.unread, data.data.unread ? null : data.data.cursor
+      );
+      if (!state) return res.status(404).json({ error: 'Channel or message not found' });
+      res.json(state);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.delete('/channels/:id', async (req, res, next) => {
+    if (!z.string().uuid().safeParse(req.params.id).success) {
+      return res.status(400).json({ error: 'Invalid channel ID' });
+    }
+    try {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const result = await new ChannelRepository(client).delete(req.params.id);
+        await client.query('COMMIT');
+        if (!result) return res.status(404).json({ error: 'Channel not found' });
+        res.json({ id: req.params.id, ...result });
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post('/channels/:id/members', async (req, res, next) => {
     try {
       const data = AddChannelMemberSchema.parse(req.body);
-      await channelRepo.addMember(req.params.id, data.botId);
-      res.json({ message: 'Bot added to channel' });
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const channels = new ChannelRepository(client);
+        await channels.addMember(req.params.id, data.botId);
+        const channel = await channels.findById(req.params.id);
+        await client.query('COMMIT');
+        res.json({ message: 'Bot added to channel', channel });
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/channels/:id/members/:botId', async (req, res, next) => {
+    const uuid = z.string().uuid();
+    const { id, botId } = req.params;
+    if (!uuid.safeParse(id).success || !uuid.safeParse(botId).success) {
+      return res.status(400).json({ error: 'Invalid channel or Bot ID' });
+    }
+    try {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const channels = new ChannelRepository(client);
+        await channels.removeMember(id, botId);
+        const channel = await channels.findById(id);
+        await client.query('COMMIT');
+        res.json({ channel });
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
     } catch (err) {
       next(err);
     }
@@ -195,43 +364,63 @@ export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, 
 
   router.post('/channels/:id/messages', async (req, res, next) => {
     try {
-      const data = PostMessageSchema.parse(req.body);
+      const request = PostMessageSchema.safeParse(req.body);
+      if (!request.success) return res.status(400).json({ error: request.error.issues[0].message });
+      const data = request.data;
+      const channel = await channelRepo.findById(req.params.id);
+      if (!channel) return res.status(404).json({ error: 'Channel not found' });
+      if (!channel.includeUser) return res.status(403).json({ error: 'This channel is read-only for users' });
       
-      const isMember = await channelRepo.isMember(req.params.id, data.authorBotId);
-      if (!isMember) {
+      if (data.authorBotId && !(await channelRepo.isMember(req.params.id, data.authorBotId))) {
         return res.status(403).json({ error: 'Bot is not a member of this channel' });
       }
 
-      const mentionRegex = /@([a-f0-9-]{36})/g;
-      const mentions: string[] = [];
-      let match;
-      while ((match = mentionRegex.exec(data.content)) !== null) {
-        mentions.push(match[1]);
-      }
+      const content = data.parts?.map((part) => part.type === 'text' ? part.text : part.type === 'mention' ? '@' + part.id : '').join('') ?? data.content;
+      const targets = data.parts
+        ? [...new Set(data.parts.flatMap((part) => part.type === 'mention' ? [part.id.toLowerCase()] : []))]
+        : parseChannelMessage(content).targets;
+      const mentions = targets.filter((target) => target !== 'everyone');
 
-      const message = await messageRepo.create(
-        req.params.id,
-        data.authorBotId,
-        data.content,
-        mentions
-      );
-
-      if (mentions.length > 0) {
-        for (const mentionedBotId of mentions) {
-          const isMentionedMember = await channelRepo.isMember(req.params.id, mentionedBotId);
-          if (isMentionedMember) {
-            await orchestrator.sendMessage(
-              mentionedBotId,
-              req.params.id,
-              message.id,
-              data.content,
-              mentions
-            );
-          }
+      const attachments = decodeAttachments(data.attachments);
+      const client = await pool.connect();
+      let message;
+      try {
+        await client.query('BEGIN');
+        const messages = new MessageRepository(client);
+        message = data.authorBotId
+          ? await messages.create(req.params.id, data.authorBotId, content, mentions)
+          : await messages.createFromPrimaryUser(req.params.id, content, mentions);
+        if (data.parts) {
+          await client.query('UPDATE messages SET parts = $2 WHERE id = $1', [message.id, JSON.stringify(data.parts)]);
+          message.parts = data.parts;
         }
+        if (attachments.length) message.attachments = await messages.addAttachments(message.id, attachments);
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
       }
+
+      await orchestrator.dispatchChannelMessage(message, targets);
 
       res.status(201).json(message);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/channels/:id/attachments/:attachmentId', async (req, res, next) => {
+    try {
+      const { id, attachmentId } = req.params;
+      const uuid = z.string().uuid();
+      if (!uuid.safeParse(id).success || !uuid.safeParse(attachmentId).success) return res.sendStatus(404);
+      const file = await messageRepo.getAttachment(id, attachmentId);
+      if (!file) return res.sendStatus(404);
+      res.set('X-Content-Type-Options', 'nosniff');
+      if (req.query.download === '1' || !file.mediaType.startsWith('image/')) res.attachment(file.name);
+      res.type(file.mediaType).send(file.data);
     } catch (err) {
       next(err);
     }
@@ -240,8 +429,15 @@ export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, 
   router.get('/channels/:id/messages', async (req, res, next) => {
     try {
       const limit = parseInt(req.query.limit as string) || 100;
+      const includePending = req.query.includePending === 'true';
       const messages = await messageRepo.findByChannel(req.params.id, limit);
-      res.json(messages);
+      if (includePending) {
+        const members = await channelRepo.getMembers(req.params.id);
+        const pendingReplies = orchestrator.getPendingReplies(req.params.id).filter(({ id }) => members.includes(id));
+        res.set('Cache-Control', 'no-store').json({ messages, pendingReplies });
+      } else {
+        res.json(messages);
+      }
     } catch (err) {
       next(err);
     }

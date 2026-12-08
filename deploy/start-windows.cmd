@@ -28,7 +28,7 @@ if errorlevel 1 (
 
 echo.
 echo Starting all services...
-docker compose up -d
+docker compose --profile web up -d
 
 echo.
 echo Waiting for services to start (30 seconds)...

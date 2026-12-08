@@ -2,7 +2,6 @@ import Docker from 'dockerode';
 import { Logger } from 'pino';
 import { Bot, ModelBinding, RuntimeType, BotCommand, BotEvent } from '@multi-agent/shared';
 import { EchoAdapter } from './echo';
-import { OpenCodeAdapter } from './opencode';
 
 export interface RuntimeAdapter {
   create(bot: Bot, modelBinding: ModelBinding | null): Promise<string>;
@@ -17,8 +16,6 @@ export function createRuntimeAdapter(runtimeType: RuntimeType, docker: Docker, l
   switch (runtimeType) {
     case RuntimeType.ECHO:
       return new EchoAdapter(docker, logger);
-    case RuntimeType.OPENCODE:
-      return new OpenCodeAdapter(docker, logger);
     case RuntimeType.CLAUDE_CODE:
     case RuntimeType.CODEX:
     case RuntimeType.PI:
@@ -28,4 +25,4 @@ export function createRuntimeAdapter(runtimeType: RuntimeType, docker: Docker, l
   }
 }
 
-export { EchoAdapter, OpenCodeAdapter };
+export { EchoAdapter };

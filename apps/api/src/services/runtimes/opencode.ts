@@ -1,112 +1,75 @@
-import Docker from 'dockerode';
-import { Logger } from 'pino';
-import { Bot, ModelBinding, BotCommand, BotEvent } from '@multi-agent/shared';
-import { RuntimeAdapter } from './index';
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { ModelBinding } from '@multi-agent/shared';
+import { trustedMagpieGateway } from './magpie';
+import { channelToolNames } from '../channel-mcp';
 
-export class OpenCodeAdapter implements RuntimeAdapter {
-  constructor(private docker: Docker, private logger: Logger) {}
+const run = promisify(execFile);
 
-  async create(bot: Bot, modelBinding: ModelBinding | null): Promise<string> {
-    this.logger.info({ botId: bot.id }, 'Creating OpenCode bot container');
-
-    const env = [
-      `BOT_ID=${bot.id}`,
-      `BOT_NAME=${bot.name}`,
-      `REDIS_URL=${process.env.REDIS_URL || 'redis://redis:6379'}`
-    ];
-
-    if (modelBinding) {
-      env.push(`MAGPIE_GATEWAY_URL=${modelBinding.magpieGatewayUrl}`);
-      env.push(`MAGPIE_MODEL_ID=${modelBinding.magpieModelId}`);
-      env.push(`OPENAI_BASE_URL=${modelBinding.magpieGatewayUrl}/v1`);
-    }
-
-    const magpieGatewayKey = process.env.MAGPIE_GATEWAY_KEY;
-    if (magpieGatewayKey) {
-      env.push(`OPENAI_API_KEY=${magpieGatewayKey}`);
-      env.push(`ANTHROPIC_API_KEY=${magpieGatewayKey}`);
-    }
-
-    const container = await this.docker.createContainer({
-      Image: 'ghcr.io/anomalyco/opencode:2.4.3',
-      name: `opencode-bot-${bot.id}`,
-      Cmd: ['--standalone'],
-      Env: env,
-      HostConfig: {
-        NetworkMode: process.env.DOCKER_NETWORK || 'multi-agent-platform_default',
-        Binds: [
-          `${bot.workspaceVolume}:/workspace`
-        ],
-        RestartPolicy: {
-          Name: 'unless-stopped'
-        }
+export async function generateOpenCodeReply(
+  binding: ModelBinding,
+  gatewayKey: string,
+  persona: string,
+  prompt: string,
+  mcpUrl: string
+): Promise<string> {
+  const gateway = trustedMagpieGateway(binding.magpieGatewayUrl);
+  const channelTools = channelToolNames.map((name) => `librebots_${name}`);
+  const config = {
+    update: 'disable',
+    providers: {
+      magpie: {
+        name: 'Magpie',
+        env: ['MAGPIE_GATEWAY_KEY'],
+        package: '@opencode/ai/providers/openai-compatible',
+        settings: { baseURL: `${gateway}/v1` },
+        models: { [binding.magpieModelId]: { name: binding.name } }
+      }
+    },
+    agents: { channel: { mode: 'primary', system: persona } },
+    mcp: { servers: { librebots: { type: 'remote', url: mcpUrl, oauth: false, codemode: false, protocol: 'legacy' } } },
+    permissions: [
+      { action: '*', resource: '*', effect: 'deny' },
+      ...channelTools.map((action) => ({ action, resource: '*', effect: 'allow' }))
+    ],
+    policies: [
+      { action: 'tool.use', resource: '*', effect: 'deny' },
+      ...channelTools.map((tool) => ({ action: 'tool.use', resource: `${tool}:*`, effect: 'allow' }))
+    ]
+  };
+  const directory = await mkdtemp(join(tmpdir(), 'librebots-opencode-'));
+  try {
+    const { stdout } = await run('opencode', [
+      'run', '--standalone', '--format', 'json', '--agent', 'channel',
+      '--model', `magpie/${binding.magpieModelId}`, '--', prompt
+    ], {
+      cwd: directory,
+      env: {
+        PATH: process.env.PATH,
+        HOME: directory,
+        // Keep role text literal when OpenCode expands config placeholders.
+        OPENCODE_CONFIG_CONTENT: JSON.stringify(config).replace(/\{(?=(?:env|file):)/g, '\\u007b'),
+        MAGPIE_GATEWAY_KEY: gatewayKey
       },
-      WorkingDir: '/workspace'
+      timeout: 90_000,
+      maxBuffer: 1024 * 1024
+    }).catch((error: NodeJS.ErrnoException) => {
+      throw new Error(`OpenCode exited before returning a reply (${error.code ?? 'terminated'})`);
     });
 
-    return container.id;
-  }
-
-  async start(bot: Bot, containerId: string): Promise<void> {
-    const container = this.docker.getContainer(containerId);
-    await container.start();
-    this.logger.info({ botId: bot.id, containerId }, 'OpenCode bot container started');
-  }
-
-  async stop(bot: Bot, containerId: string): Promise<void> {
-    const container = this.docker.getContainer(containerId);
-    try {
-      await container.stop({ t: 10 });
-    } catch (err) {
-      this.logger.warn({ botId: bot.id, err }, 'Error stopping container, forcing removal');
+    const events = stdout.split('\n').filter((line) => line.trim()).map((line) =>
+      JSON.parse(line) as { type: string; part?: { text?: string } }
+    );
+    const reply = events.filter((event) => event.type === 'text')
+      .map((event) => event.part?.text ?? '').join('\n').trim();
+    if (events.some((event) => event.type === 'error') || !reply) {
+      throw new Error('OpenCode returned no usable reply');
     }
-    await container.remove({ force: true });
-    this.logger.info({ botId: bot.id, containerId }, 'OpenCode bot container stopped and removed');
-  }
-
-  async send(bot: Bot, containerId: string, command: BotCommand): Promise<void> {
-    if (command.type !== 'message') {
-      return;
-    }
-
-    this.logger.info({ botId: bot.id, command }, 'OpenCode bot received message command');
-  }
-
-  async onEvent(bot: Bot, containerId: string, callback: (event: BotEvent) => void): Promise<void> {
-    this.logger.debug({ botId: bot.id }, 'Subscribed to OpenCode bot events');
-  }
-
-  async health(bot: Bot, containerId: string): Promise<any> {
-    try {
-      const container = this.docker.getContainer(containerId);
-      const info = await container.inspect();
-      
-      const hasModelBinding = !!bot.modelBindingId;
-      const hasGatewayKey = !!process.env.MAGPIE_GATEWAY_KEY;
-      
-      let status = 'healthy';
-      let details = '';
-      
-      if (!info.State.Running) {
-        status = 'unhealthy';
-        details = 'Container not running';
-      } else if (!hasModelBinding) {
-        status = 'degraded';
-        details = 'No model binding configured - bot cannot make LLM calls';
-      } else if (!hasGatewayKey) {
-        status = 'degraded';
-        details = 'No Magpie gateway key configured - add MAGPIE_GATEWAY_KEY';
-      }
-
-      return {
-        status,
-        state: info.State.Status,
-        details,
-        hasModelBinding,
-        hasGatewayKey
-      };
-    } catch (err) {
-      return { status: 'unhealthy', error: String(err) };
-    }
+    return reply;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 }

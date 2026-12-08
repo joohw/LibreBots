@@ -1,173 +1,81 @@
-import React, { useState, useEffect } from 'react';
-import { api } from '../api';
+import { useI18n, translateError } from '@/i18n';
+import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { BotAvatar, BotAvatarPicker } from '@/components/BotAvatar';
+import { CreateBotForm } from '@/components/CreateBotForm';
+import { useState, useEffect } from 'react';
+import { api, type OnChannelCreated } from '../api';
 
-export default function BotsPage() {
+export default function BotsPage({ onChannelCreated, onAvatarChanged, botRevision }: {
+  onChannelCreated: OnChannelCreated;
+  botRevision: number;
+  onAvatarChanged: () => Promise<void>;
+}) {
+  const { t } = useI18n();
   const [bots, setBots] = useState<any[]>([]);
-  const [roles, setRoles] = useState<any[]>([]);
-  const [bindings, setBindings] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [name, setName] = useState('');
-  const [roleId, setRoleId] = useState('');
-  const [runtimeType, setRuntimeType] = useState('echo');
-  const [modelBindingId, setModelBindingId] = useState('');
+  const [editingAvatar, setEditingAvatar] = useState<string | null>(null);
+  const [savingAvatar, setSavingAvatar] = useState(false);
 
   useEffect(() => {
-    loadAll();
-  }, []);
+    let active = true;
+    api.bots.list()
+      .then((data) => { if (active) setBots(data); })
+      .catch((err) => console.error('Failed to load bots:', err));
+    return () => { active = false; };
+  }, [botRevision]);
 
-  async function loadAll() {
+  async function changeAvatar(botId: string, preset: number) {
+    setSavingAvatar(true);
     try {
-      const [botsData, rolesData, bindingsData] = await Promise.all([
-        api.bots.list(),
-        api.roles.list(),
-        api.modelBindings.list(),
-      ]);
-      setBots(botsData);
-      setRoles(rolesData);
-      setBindings(bindingsData);
+      const updated = await api.bots.updateAvatar(botId, preset);
+      setBots((current) => current.map((bot) => bot.id === botId ? updated : bot));
+      setEditingAvatar(null);
+      await onAvatarChanged();
     } catch (err) {
-      console.error('Failed to load data:', err);
-    }
-  }
-
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    setLoading(true);
-
-    try {
-      await api.bots.create({
-        name,
-        roleId,
-        runtimeType,
-        modelBindingId: modelBindingId || undefined,
-      });
-      setName('');
-      await loadAll();
-    } catch (err) {
-      alert('Failed to create bot: ' + err);
+      alert(translateError(t, 'bots.avatarError', err));
     } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleStart(botId: string) {
-    try {
-      await api.bots.start(botId);
-      await loadAll();
-    } catch (err) {
-      alert('Failed to start bot: ' + err);
-    }
-  }
-
-  async function handleStop(botId: string) {
-    try {
-      await api.bots.stop(botId);
-      await loadAll();
-    } catch (err) {
-      alert('Failed to stop bot: ' + err);
-    }
-  }
-
-  async function checkHealth(botId: string) {
-    try {
-      const health = await api.bots.health(botId);
-      alert(JSON.stringify(health, null, 2));
-    } catch (err) {
-      alert('Failed to check health: ' + err);
+      setSavingAvatar(false);
     }
   }
 
   return (
     <div>
       <div className="page-header">
-        <h2>Bots</h2>
-        <p>Create and manage bot instances</p>
+        <h2>{t('bots.title')}</h2>
+        <p>{t('bots.description')}</p>
       </div>
 
-      <div className="card">
-        <h3>Create New Bot</h3>
-        <form onSubmit={handleCreate}>
-          <div className="form-group">
-            <label>Bot Name</label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., CodeBot-1"
-              required
-            />
-          </div>
-          <div className="form-group">
-            <label>Role</label>
-            <select value={roleId} onChange={(e) => setRoleId(e.target.value)} required>
-              <option value="">Select a role...</option>
-              {roles.map((role) => (
-                <option key={role.id} value={role.id}>
-                  {role.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="form-group">
-            <label>Runtime Type</label>
-            <select value={runtimeType} onChange={(e) => setRuntimeType(e.target.value)} required>
-              <option value="echo">Echo (Simple test bot)</option>
-              <option value="opencode">OpenCode</option>
-            </select>
-          </div>
-          {runtimeType === 'opencode' && (
-            <div className="form-group">
-              <label>Model Binding (Optional for OpenCode)</label>
-              <select value={modelBindingId} onChange={(e) => setModelBindingId(e.target.value)}>
-                <option value="">None (will degrade)</option>
-                {bindings.map((binding) => (
-                  <option key={binding.id} value={binding.id}>
-                    {binding.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          <button type="submit" className="btn btn-primary" disabled={loading}>
-            {loading ? 'Creating...' : 'Create Bot'}
-          </button>
-        </form>
-      </div>
+      <Card className="settings-card">
+        <h3>{t('bots.new')}</h3>
+        <CreateBotForm onChannelCreated={onChannelCreated} />
+      </Card>
 
-      <div className="card">
-        <h3>All Bots</h3>
+      <Card className="settings-card">
+        <h3>{t('bots.all')}</h3>
         {bots.length === 0 ? (
-          <p>No bots yet. Create one above!</p>
+          <p>{t('bots.empty')}</p>
         ) : (
           bots.map((bot) => (
             <div key={bot.id} className="list-item">
               <div>
-                <strong>{bot.name}</strong>
-                <p style={{ color: '#7f8c8d', marginTop: '0.5rem' }}>
-                  Runtime: {bot.runtimeType} | 
-                  <span className={`status-badge status-${bot.status}`} style={{ marginLeft: '0.5rem' }}>
-                    {bot.status}
-                  </span>
+                <div className="bot-name"><BotAvatar id={bot.avatarId} botId={bot.id} /><strong>{bot.name}</strong></div>
+                <p style={{ color: 'var(--muted-foreground)', marginTop: '0.5rem' }}>
+                  {t('bots.runtime', { runtime: bot.runtimeType })}
                 </p>
               </div>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                {bot.status === 'stopped' || bot.status === 'error' ? (
-                  <button className="btn btn-success" onClick={() => handleStart(bot.id)}>
-                    Start
-                  </button>
-                ) : (
-                  <button className="btn btn-danger" onClick={() => handleStop(bot.id)}>
-                    Stop
-                  </button>
-                )}
-                <button className="btn btn-secondary" onClick={() => checkHealth(bot.id)}>
-                  Health
-                </button>
+              <div className="bot-actions">
+                <Button variant="outline" aria-expanded={editingAvatar === bot.id} disabled={savingAvatar}
+                  onClick={() => setEditingAvatar(editingAvatar === bot.id ? null : bot.id)}>
+                  {t('common.avatar')}
+                </Button>
               </div>
+              {editingAvatar === bot.id && (
+                <BotAvatarPicker value={bot.avatarId} onSelect={(preset) => changeAvatar(bot.id, preset)} disabled={savingAvatar} />
+              )}
             </div>
           ))
         )}
-      </div>
+      </Card>
     </div>
   );
 }

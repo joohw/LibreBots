@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LibreBots</title>
+  <link rel="stylesheet" href="./connect.css">
+  <script defer src="./connect.js"></script>
+</head>
+<body>
+  <main>
+    <h1>连接 LibreBots</h1>
+    <p>输入服务器提供的 LibreBots Web 地址。</p>
+    <form>
+      <label for="address">服务器地址</label>
+      <input id="address" name="address" type="text" inputmode="url" spellcheck="false" required autofocus aria-describedby="connection-status">
+      <button type="submit">连接</button>
+    </form>
+    <p id="connection-status" role="status"></p>
+  </main>
+</body>
+</html>

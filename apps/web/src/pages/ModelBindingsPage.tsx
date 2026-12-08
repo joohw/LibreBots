@@ -1,12 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { api } from '../api';
+import { useI18n, translateError } from '@/i18n';
+import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import React, { useId, useState, useEffect } from 'react';
+import { api, type ModelBinding } from '../api';
 
 export default function ModelBindingsPage() {
-  const [bindings, setBindings] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { t } = useI18n();
+  const formId = useId();
+  const [bindings, setBindings] = useState<ModelBinding[]>([]);
+  const [listStatus, setListStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<{ cause: unknown } | null>(null);
   const [name, setName] = useState('');
   const [modelId, setModelId] = useState('');
-  const [gatewayUrl, setGatewayUrl] = useState('http://magpie:3425');
 
   useEffect(() => {
     loadBindings();
@@ -15,105 +23,105 @@ export default function ModelBindingsPage() {
   async function loadBindings() {
     try {
       const data = await api.modelBindings.list();
-      setBindings(data);
-    } catch (err) {
-      console.error('Failed to load model bindings:', err);
+      setBindings((current) => {
+        const loadedIds = new Set(data.map(({ id }) => id));
+        return [...current.filter(({ id }) => !loadedIds.has(id)), ...data];
+      });
+      setListStatus('ready');
+    } catch {
+      setListStatus('error');
     }
   }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
-    setLoading(true);
+    if (creating || !name.trim() || !modelId.trim()) return;
+    setCreating(true);
+    setCreateError(null);
 
     try {
-      await api.modelBindings.create({
-        name,
-        magpieModelId: modelId,
-        magpieGatewayUrl: gatewayUrl,
+      const binding = await api.modelBindings.create({
+        name: name.trim(),
+        magpieModelId: modelId.trim(),
       });
+      setBindings((current) => [binding, ...current.filter(({ id }) => id !== binding.id)]);
       setName('');
       setModelId('');
-      await loadBindings();
     } catch (err) {
-      alert('Failed to create model binding: ' + err);
+      setCreateError({ cause: err });
     } finally {
-      setLoading(false);
+      setCreating(false);
     }
   }
 
   return (
     <div>
       <div className="page-header">
-        <h2>Model Bindings</h2>
-        <p>Connect bots to Magpie gateway models</p>
+        <h2>{t('models.title')}</h2>
+        <p>{t('models.description')}</p>
       </div>
 
-      <div className="card" style={{ backgroundColor: '#fff3cd', borderLeft: '4px solid #ffc107' }}>
-        <h4>Setup Instructions</h4>
-        <ol style={{ marginLeft: '1.5rem', marginTop: '0.5rem' }}>
-          <li>Open Magpie web UI at <code>http://localhost:3430</code></li>
-          <li>Add your API providers (OpenAI, Anthropic, etc.)</li>
-          <li>Create a gateway key in Magpie</li>
-          <li>Set <code>MAGPIE_GATEWAY_KEY</code> environment variable in docker-compose.yml</li>
-          <li>Note your model IDs and create bindings below</li>
-        </ol>
-      </div>
-
-      <div className="card">
-        <h3>Create Model Binding</h3>
+      <Card className="settings-card">
+        <h3>{t('models.new')}</h3>
         <form onSubmit={handleCreate}>
           <div className="form-group">
-            <label>Binding Name</label>
-            <input
+            <Label htmlFor={formId + '-BindingName'}>{t('models.name')}</Label>
+            <Input id={formId + '-BindingName'}
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., GPT-4 via Magpie"
+              placeholder={t('models.nameExample')}
+              maxLength={100}
+              disabled={creating}
               required
             />
           </div>
           <div className="form-group">
-            <label>Magpie Model ID</label>
-            <input
+            <Label htmlFor={formId + '-MagpieModelID'}>{t('models.id')}</Label>
+            <Input id={formId + '-MagpieModelID'}
               type="text"
               value={modelId}
               onChange={(e) => setModelId(e.target.value)}
-              placeholder="e.g., gpt-4-turbo"
+              placeholder={t('models.idExample')}
+              aria-describedby={formId + '-ModelHint'}
+              disabled={creating}
               required
             />
+            <p id={formId + '-ModelHint'} className="text-sm text-muted-foreground">
+              {t('models.hint')}
+            </p>
           </div>
-          <div className="form-group">
-            <label>Magpie Gateway URL</label>
-            <input
-              type="url"
-              value={gatewayUrl}
-              onChange={(e) => setGatewayUrl(e.target.value)}
-              required
-            />
-          </div>
-          <button type="submit" className="btn btn-primary" disabled={loading}>
-            {loading ? 'Creating...' : 'Create Binding'}
-          </button>
+          {createError && <p role="alert" className="mb-3 text-sm text-destructive">{translateError(t, 'models.createError', createError.cause)}</p>}
+          <Button type="submit" disabled={creating || !name.trim() || !modelId.trim()}>
+            {creating ? t('common.creating') : t('models.create')}
+          </Button>
         </form>
-      </div>
+      </Card>
 
-      <div className="card">
-        <h3>All Model Bindings</h3>
-        {bindings.length === 0 ? (
-          <p>No model bindings yet. Create one above after configuring Magpie!</p>
-        ) : (
-          bindings.map((binding) => (
+      <Card className="settings-card">
+        <h3>{t('models.title')}</h3>
+        {listStatus === 'loading' && <p role="status">{t('models.loading')}</p>}
+        {listStatus === 'error' && (
+          <div>
+            <p role="alert">{t('models.loadError')}</p>
+            <Button type="button" variant="outline" onClick={() => {
+              setListStatus('loading');
+              void loadBindings();
+            }}>{t('common.retry')}</Button>
+          </div>
+        )}
+        {listStatus === 'ready' && bindings.length === 0 && <p>{t('models.empty')}</p>}
+        {bindings.map((binding) => (
             <div key={binding.id} className="list-item">
               <div>
                 <strong>{binding.name}</strong>
-                <p style={{ color: '#7f8c8d', marginTop: '0.5rem' }}>
-                  Model: {binding.magpieModelId} | Gateway: {binding.magpieGatewayUrl}
+                <p style={{ color: 'var(--muted-foreground)', marginTop: '0.5rem' }}>
+                  {binding.magpieModelId}
                 </p>
               </div>
             </div>
-          ))
-        )}
-      </div>
+          ))}
+      </Card>
     </div>
   );
 }

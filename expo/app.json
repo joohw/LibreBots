@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "LibreBots",
+    "slug": "librebots",
+    "version": "0.1.0",
+    "scheme": "librebots",
+    "platforms": ["android", "ios"],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.librebots.app",
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
+        "NSLocalNetworkUsageDescription": "Connect to the LibreBots server on your local network."
+      }
+    },
+    "android": {
+      "package": "com.librebots.app",
+      "softwareKeyboardLayoutMode": "resize"
+    },
+    "plugins": [["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]]
+  }
+}
