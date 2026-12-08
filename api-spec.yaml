@@ -1,0 +1,619 @@
+openapi: 3.0.3
+info:
+  title: Multi-Agent Platform API
+  version: 0.1.0
+  description: |
+    REST API for managing multi-agent systems with pluggable runtimes,
+    channel-based communication, and Magpie LLM gateway integration.
+    
+    ## Core Concepts
+    - **Roles**: Define bot personas/behavior
+    - **Bots**: Runtime instances (echo, opencode, etc.)
+    - **Channels**: Communication spaces where bots collaborate
+    - **Messages**: @mention-gated delivery to specific bots
+    - **ModelBindings**: Magpie gateway configuration for LLM access
+
+servers:
+  - url: http://localhost:3000/api
+    description: Local development
+
+tags:
+  - name: Health
+    description: Service health checks
+  - name: Roles
+    description: Bot personas and behavior definitions
+  - name: ModelBindings
+    description: Magpie gateway model configurations
+  - name: Bots
+    description: Bot instance lifecycle management
+  - name: Channels
+    description: Communication channels
+  - name: Messages
+    description: Channel messaging with @mentions
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+                  timestamp:
+                    type: string
+                    format: date-time
+
+  /roles:
+    get:
+      tags: [Roles]
+      summary: List all roles
+      responses:
+        '200':
+          description: List of roles
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Role'
+    post:
+      tags: [Roles]
+      summary: Create a new role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, persona]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  example: "Code Reviewer"
+                persona:
+                  type: string
+                  minLength: 1
+                  maxLength: 2000
+                  example: "You are a helpful code review assistant"
+      responses:
+        '201':
+          description: Role created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /roles/{id}:
+    get:
+      tags: [Roles]
+      summary: Get role by ID
+      parameters:
+        - $ref: '#/components/parameters/RoleId'
+      responses:
+        '200':
+          description: Role details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /model-bindings:
+    get:
+      tags: [ModelBindings]
+      summary: List all model bindings
+      responses:
+        '200':
+          description: List of model bindings
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ModelBinding'
+    post:
+      tags: [ModelBindings]
+      summary: Create a model binding
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, magpieModelId, magpieGatewayUrl]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  example: "GPT-4 via Magpie"
+                magpieModelId:
+                  type: string
+                  minLength: 1
+                  example: "gpt-4-turbo"
+                magpieGatewayUrl:
+                  type: string
+                  format: uri
+                  example: "http://magpie:3425"
+      responses:
+        '201':
+          description: Model binding created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelBinding'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /bots:
+    get:
+      tags: [Bots]
+      summary: List all bots
+      responses:
+        '200':
+          description: List of bots
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Bot'
+    post:
+      tags: [Bots]
+      summary: Create a new bot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, roleId, runtimeType]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  example: "CodeBot-1"
+                roleId:
+                  type: string
+                  format: uuid
+                runtimeType:
+                  $ref: '#/components/schemas/RuntimeType'
+                modelBindingId:
+                  type: string
+                  format: uuid
+                  description: Optional for opencode runtime
+      responses:
+        '201':
+          description: Bot created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bot'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /bots/{id}:
+    get:
+      tags: [Bots]
+      summary: Get bot by ID
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+      responses:
+        '200':
+          description: Bot details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bot'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /bots/{id}/start:
+    post:
+      tags: [Bots]
+      summary: Start a bot
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+      responses:
+        '200':
+          description: Bot started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Bot started"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /bots/{id}/stop:
+    post:
+      tags: [Bots]
+      summary: Stop a bot
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+      responses:
+        '200':
+          description: Bot stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Bot stopped"
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /bots/{id}/health:
+    get:
+      tags: [Bots]
+      summary: Check bot health
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+      responses:
+        '200':
+          description: Bot health status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [healthy, unhealthy, degraded, stopped, unknown]
+                  state:
+                    type: string
+                  details:
+                    type: string
+                  hasModelBinding:
+                    type: boolean
+                  hasGatewayKey:
+                    type: boolean
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /channels:
+    get:
+      tags: [Channels]
+      summary: List all channels
+      responses:
+        '200':
+          description: List of channels
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Channel'
+    post:
+      tags: [Channels]
+      summary: Create a new channel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  example: "code-review"
+      responses:
+        '201':
+          description: Channel created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /channels/{id}:
+    get:
+      tags: [Channels]
+      summary: Get channel by ID
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+      responses:
+        '200':
+          description: Channel details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /channels/{id}/members:
+    get:
+      tags: [Channels]
+      summary: List channel members
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+      responses:
+        '200':
+          description: Array of bot IDs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+                  format: uuid
+    post:
+      tags: [Channels]
+      summary: Add bot to channel
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [botId]
+              properties:
+                botId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Bot added to channel
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Bot added to channel"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /channels/{id}/messages:
+    get:
+      tags: [Messages]
+      summary: Get channel messages
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+            minimum: 1
+            maximum: 1000
+      responses:
+        '200':
+          description: List of messages
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Message'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Messages]
+      summary: Post a message to channel
+      description: |
+        Post a message to a channel. Use @botId syntax to mention bots.
+        Only mentioned bots will receive the message.
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [authorBotId, content]
+              properties:
+                authorBotId:
+                  type: string
+                  format: uuid
+                  description: Bot posting the message (must be channel member)
+                content:
+                  type: string
+                  minLength: 1
+                  maxLength: 10000
+                  example: "Hello @bot-uuid-123, can you help?"
+      responses:
+        '201':
+          description: Message posted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Bot is not a member of this channel
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  parameters:
+    RoleId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    BotId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ChannelId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    Role:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        persona:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    ModelBinding:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        magpieModelId:
+          type: string
+        magpieGatewayUrl:
+          type: string
+          format: uri
+        createdAt:
+          type: string
+          format: date-time
+
+    Bot:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        roleId:
+          type: string
+          format: uuid
+        runtimeType:
+          $ref: '#/components/schemas/RuntimeType'
+        status:
+          $ref: '#/components/schemas/BotStatus'
+        workspaceVolume:
+          type: string
+        containerId:
+          type: string
+          nullable: true
+        modelBindingId:
+          type: string
+          format: uuid
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Channel:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        channelId:
+          type: string
+          format: uuid
+        authorBotId:
+          type: string
+          format: uuid
+        content:
+          type: string
+        mentions:
+          type: array
+          items:
+            type: string
+            format: uuid
+        createdAt:
+          type: string
+          format: date-time
+
+    RuntimeType:
+      type: string
+      enum:
+        - echo
+        - opencode
+        - claude_code
+        - codex
+        - pi
+
+    BotStatus:
+      type: string
+      enum:
+        - stopped
+        - starting
+        - running
+        - error
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: "Resource not found"

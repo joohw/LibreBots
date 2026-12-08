@@ -1,0 +1,29 @@
+{
+  "name": "@multi-agent/api",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "ts-node src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@multi-agent/shared": "*",
+    "@multi-agent/database": "*",
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "redis": "^4.6.11",
+    "pino": "^8.17.1",
+    "pino-pretty": "^10.3.1",
+    "dockerode": "^4.0.0",
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/cors": "^2.8.17",
+    "@types/node": "^20.10.0",
+    "typescript": "^5.3.3",
+    "ts-node": "^10.9.2"
+  }
+}
