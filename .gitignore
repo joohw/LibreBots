@@ -16,3 +16,4 @@ runtimes/*/dist
 /expo/.expo/
 /expo/android/
 /expo/ios/
+/expo/dist-*/

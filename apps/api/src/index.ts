@@ -7,6 +7,7 @@ import { BotOrchestrator } from './services/orchestrator';
 import { createRoutes } from './routes';
 import { redactSecrets } from './utils/logger';
 import { startScheduler } from './services/scheduler';
+import { createDesktopStream } from './services/desktop-stream';
 
 const logger = pino({
   transport: {
@@ -54,6 +55,8 @@ async function main() {
     next();
   });
 
+  const desktop = createDesktopStream();
+  app.use('/api/desktop', desktop.router);
   app.use('/api', createRoutes(db, orchestrator, logger));
 
   app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -63,12 +66,14 @@ async function main() {
     });
   });
 
-  app.listen(port, '0.0.0.0', () => {
+  const server = app.listen(port, '0.0.0.0', () => {
     logger.info(`API server listening on port ${port}`);
   });
+  desktop.attach(server);
 
   process.on('SIGTERM', async () => {
     logger.info('SIGTERM received, shutting down gracefully');
+    desktop.close();
     await stopScheduler();
     await orchestrator.shutdown();
     await db.close();

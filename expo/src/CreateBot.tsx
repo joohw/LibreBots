@@ -7,6 +7,7 @@ import { LocaleContext, useLabels } from './labels';
 import { Overlay } from './Overlay';
 import type { Colors } from './theme';
 import { usePolling } from './usePolling';
+import { useTranslation, useTranslatedError } from './i18n';
 
 const runtimes: { value: Runtime; name: string }[] = [
   { value: 'codex', name: 'Codex' }, { value: 'claude_code', name: 'Claude Code' }, { value: 'opencode', name: 'OpenCode' },
@@ -17,12 +18,14 @@ export function CreateBot({ api, colors, onClose, onCreated }: {
   api: Api; colors: Colors; onClose: () => void; onCreated: (channel: Channel) => void;
 }) {
   const labels = useLabels();
+  const t = useTranslation();
+  const errorText = useTranslatedError();
   const locale = useContext(LocaleContext);
   const [name, setName] = useState('');
   const [runtime, setRuntime] = useState<Runtime>('codex');
   const [model, setModel] = useState('');
   const [avatar, setAvatar] = useState(1);
-  const models = usePolling(api.models, 30000, true);
+  const models = usePolling(api.catalog, 30000, true);
   const action = useAction();
   const close = () => { if (!action.busy) onClose(); };
 
@@ -41,20 +44,23 @@ export function CreateBot({ api, colors, onClose, onCreated }: {
               ))}
             </View>
             <Choice label={labels.runtime} colors={colors} value={runtime} options={runtimes} onChange={setRuntime} />
-            {models.data?.length ? (
+            {models.data?.options.length ? (
               <Choice label={labels.models} colors={colors} value={model} onChange={setModel}
-                options={[...(runtime !== 'opencode' ? [{ value: '', name: labels.none }] : []),
-                  ...models.data.map((binding) => ({ value: binding.id, name: binding.name }))]} />
+                disabled={action.busy} options={models.data.options.map((binding) => ({ value: binding.id, name: binding.name }))} />
             ) : models.failed ? (
               <Feedback message={labels.toolsError} colors={colors} error retry={models.refresh} />
             ) : !models.data ? <ActivityIndicator color={colors.primary} />
-              : runtime === 'opencode' && <Feedback message={labels.modelRequired} colors={colors} />}
-            <Feedback message={action.error} colors={colors} error />
+              : <Feedback message={labels.modelRequired} colors={colors} />}
+            {models.data?.catalogUnavailable && <Feedback message={t('models.catalogUnavailable')} colors={colors} />}
+            <Feedback message={action.error ? errorText(action.error, 'bots.createError') : undefined} colors={colors} error />
             <View style={styles.actions}>
               <Action title={labels.cancel} colors={colors} onPress={close} disabled={action.busy} secondary />
-              <Action title={labels.addBot} colors={colors} disabled={!name.trim() || (runtime === 'opencode' && !model)}
+              <Action title={labels.addBot} colors={colors} disabled={!name.trim() || !model || !models.data?.options.some((item) => item.id === model)}
                 busy={action.busy} onPress={() => void action.run(async () => {
-                  const bot = await api.createBot({ name: name.trim(), runtimeType: runtime, modelBindingId: model || undefined, avatarId: avatar }, locale);
+                  const option = models.data?.options.find((item) => item.id === model);
+                  if (!option) throw new Error('bots.invalidModel');
+                  const modelBindingId = await api.resolveModel(option);
+                  const bot = await api.createBot({ name: name.trim(), runtimeType: runtime, modelBindingId, avatarId: avatar }, locale);
                   onCreated(bot.defaultChannel);
                 })} />
             </View>

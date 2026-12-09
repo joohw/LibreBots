@@ -97,6 +97,14 @@ export class BotRepository {
     return result.rows[0] ? this.mapBot(result.rows[0]) : null;
   }
 
+  async updateModelBinding(id: string, modelBindingId: string): Promise<Bot | null> {
+    const result = await this.pool.query(
+      'UPDATE bots SET model_binding_id = $2, updated_at = NOW() WHERE id = $1 RETURNING *',
+      [id, modelBindingId]
+    );
+    return result.rows[0] ? this.mapBot(result.rows[0]) : null;
+  }
+
   async updateStatus(id: string, status: BotStatus, containerId?: string): Promise<void> {
     await this.pool.query(
       'UPDATE bots SET status = $1, container_id = $2, updated_at = NOW() WHERE id = $3',
@@ -391,6 +399,18 @@ export class MessageRepository {
       [channelId, limit]
     );
     return result.rows.map(this.mapMessage).reverse();
+  }
+
+  async findById(channelId: string, messageId: string): Promise<Message | null> {
+    const result = await this.pool.query(
+      `SELECT messages.*, users.name AS author_user_name, (
+         SELECT json_agg(json_build_object('id', id, 'name', name, 'mediaType', media_type,
+           'size', octet_length(data), 'sha256', encode(sha256(data), 'hex')) ORDER BY position)
+         FROM message_attachments WHERE message_id = messages.id
+       ) AS attachments FROM messages LEFT JOIN users ON users.id = messages.author_user_id
+       WHERE messages.channel_id = $1 AND messages.id = $2`, [channelId, messageId]
+    );
+    return result.rows[0] ? this.mapMessage(result.rows[0]) : null;
   }
 
   async readChannelHistory(channelId: string, botId: string, limit: number, before?: string) {

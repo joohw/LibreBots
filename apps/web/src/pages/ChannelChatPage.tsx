@@ -1,22 +1,23 @@
 import { useI18n } from '@/i18n';
-import { Fragment, useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { Fragment, useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
+import { MessageBubbles } from '@/components/MessageBubbles';
 import { useParams } from 'react-router-dom';
-import { api, attachmentUrl, type Channel, type ChatMessage, type PendingReply } from '../api';
+import { api, type Channel, type PendingReply, type Conversation, type ChatReply } from '../api';
+import { ChatReplyStatus } from '@/components/ChatReplyStatus';
 import { BotAvatar } from '@/components/BotAvatar';
 import { ChatComposer } from '@/components/ChatComposer';
 import { ChatAgentHeader } from '@/components/ChatAgentHeader';
 import { ChatGroupHeader } from '@/components/ChatGroupHeader';
-import { Paperclip } from 'lucide-react';
 import { useAgentActivity } from '@/lib/agent-activity';
 
 const messageBreakMs = 60 * 60 * 1000;
 
-function PendingAgentReply({ bot }: { bot: PendingReply }) {
+function PendingAgentReply({ bot, showAvatar }: { bot: PendingReply; showAvatar: boolean }) {
   const { t } = useI18n();
   const phase = useAgentActivity(bot.id)?.phase;
   return (
     <div className="chat-reply-pending">
-      <BotAvatar id={bot.avatarId} botId={bot.id} className="chat-reply-avatar" />
+      {showAvatar && <BotAvatar id={bot.avatarId} botId={bot.id} className="chat-reply-avatar" />}
       <span>{t(phase === 'tool' ? 'chat.usingTool' : 'chat.replying', { name: bot.name })}</span>
     </div>
   );
@@ -32,15 +33,20 @@ export default function ChannelChatPage({ sidebarChannel, onChannelChanged, onVi
   const { id } = useParams<{ id: string }>();
   const [loadedChannel, setChannel] = useState<Channel | null>(null);
   const channel = sidebarChannel ?? loadedChannel;
-  const [conversation, setConversation] = useState<{ messages: ChatMessage[]; pendingReplies: PendingReply[] } | null>(null);
+  const showMessageAvatars = Boolean(channel && !channel.defaultBotId);
+  const [conversation, setConversation] = useState<Conversation | null>(null);
   const [conversationError, setConversationError] = useState(false);
   const conversationLoaded = conversation !== null;
   const messages = conversation?.messages ?? [];
   const pendingReplies = conversation?.pendingReplies ?? [];
+  const replies = conversation?.replies ?? [];
   const [bots, setBots] = useState<PendingReply[]>([]);
   const messagesRef = useRef<HTMLDivElement>(null);
+  const pinnedToBottom = useRef(true);
   const composerRef = useRef<HTMLDivElement>(null);
   const latestRequest = useRef(0);
+  const activeChannel = useRef(id);
+  activeChannel.current = id;
 
   useEffect(() => {
     if (id) {
@@ -83,8 +89,11 @@ export default function ChannelChatPage({ sidebarChannel, onChannelChanged, onVi
 
   useLayoutEffect(() => {
     const list = messagesRef.current;
-    if (list) list.scrollTop = list.scrollHeight;
-  }, [messages[messages.length - 1]?.id, pendingReplies.map((bot) => bot.id).join(',')]);
+    if (list) {
+      pinnedToBottom.current = true;
+      list.scrollTop = list.scrollHeight;
+    }
+  }, [messages[messages.length - 1]?.id, pendingReplies.map((bot) => bot.id).join(','), replies.map((reply) => `${reply.messageId}:${reply.botId}:${reply.state}`).join(',')]);
 
   const latestCursor = messages.length ? messages[messages.length - 1].cursor : null;
   useEffect(() => {
@@ -136,50 +145,29 @@ export default function ChannelChatPage({ sidebarChannel, onChannelChanged, onVi
     }
   }
 
+  async function retryReply(reply: ChatReply) {
+    const channelId = id!;
+    await api.channels.retryReply(channelId, reply.messageId, reply.botId, reply.attempts);
+    if (activeChannel.current !== channelId) return;
+    setConversation((current) => current && { ...current, replies: current.replies.map((item) =>
+      item.messageId === reply.messageId && item.botId === reply.botId
+        ? { ...item, state: 'queued', errorCode: null, errorDetail: null } : item) });
+    await loadConversation();
+  }
+
   const botsById = new Map(bots.map((bot) => [bot.id, bot]));
+  const mentionNames = useMemo(() => Object.fromEntries([
+    ['everyone', t('chat.everyone')], ...bots.map((bot) => [bot.id, bot.name])
+  ]), [bots, locale]);
   const memberBots = (channel?.avatarBotIds ?? []).flatMap((id) => {
     const bot = botsById.get(id);
     return bot ? [bot] : [];
   });
   const timestampFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
 
-  function renderFile(file: NonNullable<ChatMessage['attachments']>[number]) {
-    const url = attachmentUrl(id!, file.id);
-    return file.mediaType.startsWith('image/') ? (
-      <a className="message-image" key={file.id} href={url} target="_blank" rel="noreferrer">
-        <img src={url} alt={file.name} />
-      </a>
-    ) : (
-      <a className="message-download chat-file-chip" key={file.id} href={url + '?download=1'} download={file.name}>
-        <Paperclip size={14} /><span>{file.name}</span>
-      </a>
-    );
-  }
-
-  function renderMessage(message: ChatMessage) {
-    if (message.parts) {
-      return message.parts.map((part, index) => {
-        switch (part.type) {
-          case 'text': return part.text;
-          case 'mention': {
-            const name = part.id === 'everyone' ? t('chat.everyone')
-              : bots.find((bot) => bot.id === part.id.toLowerCase())?.name ?? t('chat.unknownBot');
-            return <span className="chat-mention" key={index}>@{name}</span>;
-          }
-          case 'attachment': {
-            const file = message.attachments?.[part.index];
-            return file && renderFile(file);
-          }
-        }
-      });
-    }
-    return <>
-      {message.content.replace(/@([a-f0-9-]{36})\b/gi, (token, botId) => {
-        const recipient = bots.find((bot) => bot.id === botId.toLowerCase());
-        return recipient ? '@' + recipient.name : token;
-      })}
-      {!!message.attachments?.length && <div className="message-attachments">{message.attachments.map(renderFile)}</div>}
-    </>;
+  function onImageLoad() {
+    const list = messagesRef.current;
+    if (list && pinnedToBottom.current) list.scrollTop = list.scrollHeight;
   }
 
   return (
@@ -188,7 +176,11 @@ export default function ChannelChatPage({ sidebarChannel, onChannelChanged, onVi
         {channel && (channel.defaultBotId
           ? <ChatAgentHeader agents={memberBots} channelId={channel.id} />
           : <ChatGroupHeader channel={channel} members={memberBots} bots={bots} onChannelChanged={onChannelChanged} />)}
-        <div className="messages-list" ref={messagesRef} aria-busy={!conversationLoaded && !conversationError}>
+        <div className="messages-list" ref={messagesRef} aria-busy={!conversationLoaded && !conversationError}
+          onScroll={() => {
+            const list = messagesRef.current;
+            if (list) pinnedToBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 64;
+          }}>
           <div className="message-lane">
             {!conversationLoaded ? (
               conversationError && <p className="empty-chat" role="status">{t('chat.loadMessagesError')}</p>
@@ -211,19 +203,27 @@ export default function ChannelChatPage({ sidebarChannel, onChannelChanged, onVi
                       </time>
                     )}
                     <article className={isUser ? "message message-user" : "message"}>
-                      {!isUser && (
+                      {!isUser && showMessageAvatars && (
                         <BotAvatar id={bot?.avatarId ?? 1} botId={msg.authorBotId} className="message-avatar" label={bot?.name ?? msg.deletedBotName ?? t('chat.unknownBot')} />
                       )}
                       <div className="message-body">
-                        <div className="message-content">{renderMessage(msg)}</div>
+                        <MessageBubbles message={msg} channelId={id!} mentions={mentionNames} unknownBot={t('chat.unknownBot')}
+                          labels={{ preview: t('chat.previewImage'), download: t('chat.downloadImage'), close: t('common.close'), unavailable: t('chat.imageUnavailable') }}
+                          onImageLoad={onImageLoad} />
                       </div>
                     </article>
+                    {replies.filter((reply) => reply.messageId === msg.id).map((reply) => (
+                      <ChatReplyStatus key={`${reply.botId}:${reply.attempts}`} reply={reply} bot={botsById.get(reply.botId)}
+                        showAvatar={showMessageAvatars}
+                        canRetry={channel?.includeUser === true && reply.canRetry} onRetry={() => retryReply(reply)} />
+                    ))}
                   </Fragment>
                 );
               })
             )}
             <div className="chat-reply-status" role="status">
-              {pendingReplies.map((bot) => <PendingAgentReply key={bot.id} bot={bot} />)}
+              {pendingReplies.filter((bot) => !replies.some((reply) => reply.botId === bot.id && reply.state !== 'failed'))
+                .map((bot) => <PendingAgentReply key={bot.id} bot={bot} showAvatar={showMessageAvatars} />)}
             </div>
           </div>
         </div>

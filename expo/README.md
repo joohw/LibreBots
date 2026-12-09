@@ -4,6 +4,19 @@
 
 原生连接界面的样式参考见 [Expo 界面约定](DESIGN.md)。
 
+## 与 Web 的功能对齐
+
+- 首次连接时检查服务器配置；支持 Codex/Claude/Gemini 订阅授权、自定义 API、OpenRouter、OpenCode Go 和火山方舟接入。账号配置保存在服务器，API Key 不保存在手机上。
+- 设置页和新建 Bot 使用完整模型目录，选择模型时自动创建绑定；Bot 详情可切换模型，后续回复生效。
+- 聊天支持 Markdown/GFM 表格、列表、代码块和提及；失败回复显示具体原因，并按服务器返回的重试权限操作。
+- 文字、每张图片和文件按原顺序拆成气泡。图片保持原比例，限制最大尺寸，不显示文件名；支持全屏预览及打开原图下载。
+- 聊天顶栏可打开共享 Agent 桌面，默认只读，可接管并交还控制权。退出桌面或应用进入后台会断开连接并释放控制权。桌面客户端由 `/api/desktop/viewer` 提供，因此直连 API 也能使用，不依赖第三方 CDN。
+- Web 与 Expo 复用 `packages/shared/src` 中的中英文文案、消息拆分和回复错误映射。原生端继续使用独立 React 19 依赖树。
+
+新增了 `react-native-webview`，已有开发客户端需要重新构建后才能使用。图标更新后运行 `npm run sync-vendors` 同步 Web 的提供方素材。
+
+验证：`npm run typecheck`；`npx expo export --platform android`。导出的构建产物不提交 Git。
+
 ## 本地启动
 
 Android 本地构建使用 Android Studio 和 Android SDK。如果 Windows 上的 JDK 25 在 CMake 阶段报本地访问错误，可将 `JAVA_HOME` 指向 JDK 17。在仓库根目录运行：

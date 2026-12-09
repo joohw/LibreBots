@@ -6,12 +6,14 @@
   "scripts": {
     "build": "tsc",
     "dev": "ts-node src/index.ts",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "test:setup": "npm run build && node --test tests/setup.test.cjs tests/setup-connections.test.cjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@multi-agent/database": "*",
     "@multi-agent/shared": "*",
+    "@novnc/novnc": "^1.7.0",
     "cors": "^2.8.5",
     "cron-parser": "^5.5.0",
     "dockerode": "^4.0.0",
@@ -19,6 +21,7 @@
     "pino": "^8.17.1",
     "pino-pretty": "^10.3.1",
     "redis": "^4.6.11",
+    "ws": "^8.23.1",
     "zod": "^3.22.4"
   },
   "devDependencies": {
@@ -26,6 +29,7 @@
     "@types/dockerode": "^4.0.2",
     "@types/express": "^4.17.21",
     "@types/node": "^20.10.0",
+    "@types/ws": "^8.18.2",
     "ts-node": "^10.9.2",
     "typescript": "^5.3.3"
   }

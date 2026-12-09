@@ -4,12 +4,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import React, { useId, useState, useEffect } from 'react';
-import { api, type ModelBinding } from '../api';
+import { Link } from 'react-router-dom';
+import { api, type ModelOption } from '../api';
 
 export default function ModelBindingsPage() {
   const { t } = useI18n();
   const formId = useId();
-  const [bindings, setBindings] = useState<ModelBinding[]>([]);
+  const [bindings, setBindings] = useState<ModelOption[]>([]);
+  const [catalogUnavailable, setCatalogUnavailable] = useState(false);
   const [listStatus, setListStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<{ cause: unknown } | null>(null);
@@ -22,11 +24,9 @@ export default function ModelBindingsPage() {
 
   async function loadBindings() {
     try {
-      const data = await api.modelBindings.list();
-      setBindings((current) => {
-        const loadedIds = new Set(data.map(({ id }) => id));
-        return [...current.filter(({ id }) => !loadedIds.has(id)), ...data];
-      });
+      const data = await api.modelBindings.catalog();
+      setBindings(data.options);
+      setCatalogUnavailable(data.catalogUnavailable);
       setListStatus('ready');
     } catch {
       setListStatus('error');
@@ -44,7 +44,7 @@ export default function ModelBindingsPage() {
         name: name.trim(),
         magpieModelId: modelId.trim(),
       });
-      setBindings((current) => [binding, ...current.filter(({ id }) => id !== binding.id)]);
+      setBindings((current) => [{ ...binding, id: `binding:${binding.id}`, bindingId: binding.id }, ...current]);
       setName('');
       setModelId('');
     } catch (err) {
@@ -59,6 +59,7 @@ export default function ModelBindingsPage() {
       <div className="page-header">
         <h2>{t('models.title')}</h2>
         <p>{t('models.description')}</p>
+        <Button asChild variant="outline" className="mt-3"><Link to="/setup">{t('setup.accountSettings')}</Link></Button>
       </div>
 
       <Card className="settings-card">
@@ -100,6 +101,7 @@ export default function ModelBindingsPage() {
 
       <Card className="settings-card">
         <h3>{t('models.title')}</h3>
+        {catalogUnavailable && <p role="status" className="mb-3 text-sm text-muted-foreground">{t('models.catalogUnavailable')}</p>}
         {listStatus === 'loading' && <p role="status">{t('models.loading')}</p>}
         {listStatus === 'error' && (
           <div>

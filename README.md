@@ -81,6 +81,18 @@ Services will be available at:
 
 可以在浏览器或 [Electron 桌面端](desktop/README.md) 打开 Web 地址。[Expo 客户端](expo/README.md) 的原生频道列表和聊天通过 API 连接服务器。客户端关闭后，服务器上的 Bot、定时任务和 API 继续运行。
 
+聊天顶部的“桌面”可以观看共享工作容器中的 XFCE 桌面，并取得或交还键鼠控制权。桌面包含 Chromium、终端和文件管理器；Agent 的 `computer` 工具操作同一个画面。首次使用需重建工作容器，详见[远程桌面部署说明](deploy/DESKTOP.md)。
+
+首次打开 Web UI 会进入 `/setup`：选择语言，通过 Codex / ChatGPT、Claude 或 Gemini 订阅登录，或添加 API Key。每个接入右侧显示模型数量，可展开查看模型名称和 ID。完成设置时自动验证可用模型，优先复用上次验证过的模型。订阅授权、回调地址提交和 API Key 保存复用 Magpie 的管理接口；原始凭证由 Magpie 保管。验证成功后进入控制台，完成状态保存在数据库并由所有设备共享。之后可从模型设置中的“账户与模型配置”再次打开此页。
+
+On first launch, `/setup` offers language selection and a list of all added connections. Use **Add connection** to add Codex / ChatGPT, Claude or Gemini subscriptions, or API keys for OpenAI-compatible, Responses, Anthropic and Gemini APIs. Each connection shows a model count and expands to list its model names and IDs. Finishing setup automatically verifies an available model, preferring the previously verified one. Magpie handles OAuth, callback validation and credential storage. All connections are retained and completion is shared across devices. Model settings links back to account setup afterward.
+
+账户配置需要服务端专用的 `MAGPIE_ADMIN_KEY`。在 Magpie 创建单独的网关密钥，用 `magpie gateway-key admin <id> local` 授予管理权限，并用 `magpie gateway-key models <id> none` 关闭它的模型调用权限。若 API 与 Magpie 位于不同主机或容器网络，按 Magpie 的连接要求将该专用密钥的管理范围设为 `any`。将密钥写入服务器 `.env` 后重建 API 容器；它不会发送到前端。模型调用使用独立的 `MAGPIE_GATEWAY_KEY`，需要允许调用所选模型。
+
+“添加接入”也提供 OpenRouter、OpenCode Go 和火山方舟的独立入口，直接复用 Magpie 的供应商预设。火山方舟需要明确选择按量付费、Coding Plan 或 Agent Plan，接口地址和默认模型按所选服务从 Magpie 读取；可手动填写模型 ID 或已有推理接入点 ID。其余兼容服务可使用“自定义 API Key”。
+
+`SETUP_ALLOWED_ORIGINS` 可配置代理后允许访问账户配置的前端来源（逗号分隔完整 URL）；同源请求默认可用。后端只开放引导所需的操作，不代理任意 Magpie 管理路径。
+
 ### 3. Configure Magpie / 配置 Magpie
 
 Before OpenCode bots can make LLM calls, configure Magpie:
@@ -409,6 +421,20 @@ If using host config mount:
 3. Ensure docker-compose.yml uses `${MAGPIE_HOST_CONFIG_PATH}:/config`
 
 ---
+
+## AI 图片与文件消息
+
+AI 可通过频道 MCP 工具 `send_channel_files` 发送工作区文件，支持图片、图表、截图和普通附件：
+
+```json
+{"paths":["/workspace/chart.png"],"content":"这是生成的图表"}
+```
+
+文件会以 Bot 身份保存为当前频道的一条消息；图片直接预览，其他文件可下载，刷新后仍可读取。支持 Codex、Claude Code 和 OpenCode 的频道 MCP 工具链。文件必须位于 `/workspace`，最多 6 个，单个不超过 6 MB、合计不超过 12 MB。网络图片先下载至工作区，再调用此工具。`computer` 返回的截图包含已保存的路径，AI 需要调用发送工具才能把它交付给用户。
+
+实现参考 OpenBot 的 [`attach_files_to_response`](https://github.com/nightly-labs/openbot/blob/main/src/backend/agent/attachment-gateway.ts) 文件交付机制。
+
+可用本地 Docker 工作区和 PostgreSQL 执行集成验证：设置 `CHANNEL_FILES_TEST_DB=1`，编译 API 后运行 `node --test apps/api/tests/channel-files.test.cjs`。测试创建并清理独立数据库。
 
 ## Production Considerations / 生产考虑
 

@@ -1,5 +1,25 @@
-FROM node:22-alpine
+FROM node:22-bookworm-slim
 
-RUN apk add --no-cache bash ca-certificates curl git poppler-utils python3 py3-pip
+ENV DEBIAN_FRONTEND=noninteractive DISPLAY=:99 HOME=/home/agent
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 install -y --no-install-recommends \
+    bash ca-certificates curl git poppler-utils python3 python3-pip \
+    xfce4 xfce4-terminal dbus-x11 xvfb x11vnc x11-utils xdotool xclip scrot \
+    chromium fonts-noto-cjk fonts-noto-color-emoji tini \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 --non-unique agent \
+    && mkdir -p /workspace && chown agent:agent /workspace
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
+COPY deploy/workspace-entrypoint.sh /usr/local/bin/workspace-desktop
+COPY deploy/workspace-computer.py /usr/local/lib/workspace-computer.py
+RUN chmod +x /usr/local/bin/workspace-desktop \
+    && printf 'CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-usage"\n' > /etc/chromium.d/librebots \
+    && printf '#!/bin/sh\nexec /usr/bin/chromium --no-sandbox --disable-dev-shm-usage "$@"\n' > /usr/local/bin/chromium \
+    && chmod +x /usr/local/bin/chromium
+USER agent
 WORKDIR /workspace
-CMD ["sleep", "infinity"]
+EXPOSE 5900 5901
+HEALTHCHECK --interval=10s --timeout=3s --start-period=30s CMD xdpyinfo -display :99 >/dev/null && bash -c 'echo > /dev/tcp/127.0.0.1/5901'
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/workspace-desktop"]

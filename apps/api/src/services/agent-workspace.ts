@@ -1,12 +1,17 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { workspaceAccess } from './workspace-access';
 
 const run = promisify(execFile);
 const outputLimit = 24_000;
 
 export async function runWorkspaceCommand(command: string) {
+  return workspaceAccess.run(() => executeWorkspaceCommand(command));
+}
+
+async function executeWorkspaceCommand(command: string) {
   const args = [
-    'exec', '--workdir', '/workspace', 'multi-agent-workspace',
+    'exec', '--env', 'LANG=C.UTF-8', '--env', 'LC_ALL=C.UTF-8', '--workdir', '/workspace', 'multi-agent-workspace',
     'timeout', '-k', '2', '25', 'bash', '-c', command
   ];
 

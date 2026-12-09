@@ -271,6 +271,39 @@ const migrations = [
           ADD COLUMN IF NOT EXISTS manually_unread BOOLEAN NOT NULL DEFAULT FALSE;
       `);
     }
+  },
+  {
+    version: 13,
+    name: 'initial_setup',
+    up: async (db: DatabaseClient) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS app_setup (
+          id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+          model_binding_id UUID REFERENCES model_bindings(id) ON DELETE SET NULL,
+          completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+    }
+  },
+  {
+    version: 14,
+    name: 'chat_reply_attempts',
+    up: async (db: DatabaseClient) => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS chat_replies (
+          message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+          bot_id UUID NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+          state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'failed', 'succeeded')),
+          is_lead BOOLEAN NOT NULL,
+          agent_depth INTEGER NOT NULL DEFAULT 0,
+          attempts INTEGER NOT NULL DEFAULT 1,
+          error_code TEXT,
+          error_detail TEXT,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (message_id, bot_id)
+        );
+      `);
+    }
   }
 ];
 

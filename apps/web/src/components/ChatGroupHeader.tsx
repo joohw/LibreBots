@@ -5,6 +5,7 @@ import { BotAvatar, ChannelAvatar } from '@/components/BotAvatar';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ChatDetailPanel } from '@/components/ChatDetailPanel';
+import { WorkspaceDesktop } from '@/components/WorkspaceDesktop';
 import { translateError, useI18n } from '@/i18n';
 import { api, type Channel, type PendingReply } from '@/api';
 
@@ -37,6 +38,7 @@ export function ChatGroupHeader({ channel, members, bots, onChannelChanged }: {
   return (
     <header className="chat-agent-header">
       <div className="chat-agent-lane">
+        <WorkspaceDesktop />
         <Dialog.Root>
           <Dialog.Trigger className="chat-agent-trigger">
             <ChannelAvatar avatarIds={channel.avatarIds} avatarBotIds={channel.avatarBotIds} />

@@ -36,8 +36,9 @@ export function Field({ label, colors, ...input }: TextInputProps & { label: str
   );
 }
 
-export function Choice<T extends string>({ label, colors, value, options, onChange }: {
+export function Choice<T extends string>({ label, colors, value, options, onChange, disabled }: {
   label: string; colors: Colors; value: T; options: { value: T; name: string }[]; onChange: (value: T) => void;
+  disabled?: boolean;
 }) {
   return (
     <View style={styles.field}>
@@ -45,7 +46,7 @@ export function Choice<T extends string>({ label, colors, value, options, onChan
       <View style={styles.choices}>
         {options.map((option) => (
           <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ checked: value === option.value }}
-            onPress={() => onChange(option.value)} style={({ pressed }) => [styles.choice, {
+            disabled={disabled} onPress={() => onChange(option.value)} style={({ pressed }) => [styles.choice, {
               borderColor: value === option.value ? colors.primary : colors.border,
               backgroundColor: value === option.value || pressed ? colors.selected : colors.surface,
             }]}>

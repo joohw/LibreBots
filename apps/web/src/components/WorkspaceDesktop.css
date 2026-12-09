@@ -1,0 +1,99 @@
+.workspace-desktop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgb(0 0 0 / 65%);
+  backdrop-filter: blur(5px);
+}
+
+.workspace-desktop {
+  position: fixed;
+  top: calc(50% - 28px);
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(calc(100vw - 32px), calc((100dvh - 104px) * 1.6), 1600px);
+  aspect-ratio: 8 / 5;
+  box-sizing: content-box;
+  z-index: 81;
+  border: 1px solid #383838;
+  border-radius: 12px;
+  color: #ededed;
+  background: #181818;
+  box-shadow: 0 24px 100px rgb(0 0 0 / 35%);
+  outline: none;
+  -webkit-app-region: no-drag;
+}
+
+.workspace-desktop-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.workspace-desktop-screen { width: 100%; height: 100%; }
+.workspace-desktop button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.workspace-desktop button:hover { background: #333; }
+.workspace-desktop button:focus-visible { outline: 2px solid #aaa; outline-offset: 2px; }
+.workspace-desktop button:disabled { opacity: .5; cursor: wait; }
+.workspace-desktop-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  background: #181818;
+  color: #aaa;
+}
+.workspace-desktop-status p { max-width: 32rem; font-size: 14px; }
+.workspace-desktop-status button { border: 1px solid #444; color: #eee; }
+.workspace-desktop-toolbar {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #383838;
+  border-radius: 999px;
+  background: #202020;
+  box-shadow: 0 4px 20px rgb(0 0 0 / 20%);
+  font-size: 13px;
+}
+.workspace-desktop-toolbar span { display: inline-flex; gap: 6px; align-items: center; padding: 0 10px; color: #aaa; white-space: nowrap; }
+.workspace-desktop-toolbar .workspace-desktop-control { background: #eee; color: #181818; }
+.workspace-desktop-toolbar .workspace-desktop-control:hover { background: #d5d5d5; }
+
+.workspace-desktop:fullscreen {
+  top: 0;
+  left: 0;
+  transform: none;
+  width: 100vw;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+}
+.workspace-desktop:fullscreen .workspace-desktop-stage { inset: 0 0 64px; }
+.workspace-desktop:fullscreen .workspace-desktop-toolbar { top: auto; bottom: 12px; }
+
+@media (max-width: 600px) {
+  .workspace-desktop { width: min(calc(100vw - 16px), calc((100dvh - 88px) * 1.6)); }
+  .workspace-desktop-trigger span { display: none; }
+  .workspace-desktop-toolbar { font-size: 12px; }
+  .workspace-desktop-toolbar span { padding: 0 6px; }
+}

@@ -20,6 +20,7 @@ import { loadServerUrl, parseServerUrl, saveServerUrl } from './server';
 import { palette, type Colors } from './theme';
 import { SettingsScreen, type SettingsPage } from './SettingsScreen';
 import { useForeground, usePolling } from './usePolling';
+import { SetupGate } from './SetupScreen';
 
 type WorkspaceRoutes = {
   Channels: undefined;
@@ -206,8 +207,10 @@ function ServerContent({ preferences, onPreference }: { preferences: Preferences
       <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
       {server && api ? (
         <>
-          <Workspace key={server.origin} api={api} host={server.host} colors={colors} editServer={editServer}
-            preferences={preferences} onPreference={onPreference} />
+          <SetupGate key={server.origin} api={api} colors={colors} editServer={editServer}>
+            <Workspace api={api} host={server.host} colors={colors} editServer={editServer}
+              preferences={preferences} onPreference={onPreference} />
+          </SetupGate>
           <Overlay visible={editing} onClose={() => setEditing(false)}>{connectionForm}</Overlay>
         </>
       ) : server === undefined ? (

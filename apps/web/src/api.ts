@@ -27,6 +27,22 @@ export interface PendingReply {
   avatarId: number;
 }
 
+export interface ChatReply {
+  messageId: string;
+  botId: string;
+  state: 'queued' | 'running' | 'failed';
+  attempts: number;
+  errorCode: string | null;
+  errorDetail: string | null;
+  canRetry: boolean;
+}
+
+export interface Conversation {
+  messages: ChatMessage[];
+  pendingReplies: PendingReply[];
+  replies: ChatReply[];
+}
+
 export interface ChatMessage {
   id: string;
   cursor?: string;
@@ -53,6 +69,51 @@ export interface ModelBinding {
   name: string;
   magpieModelId: string;
 }
+
+export interface ModelOption {
+  id: string;
+  bindingId?: string;
+  name: string;
+  magpieModelId: string;
+}
+
+export interface ModelCatalog {
+  options: ModelOption[];
+  catalogUnavailable: boolean;
+}
+
+export async function resolveModelBinding(option: ModelOption): Promise<string> {
+  return option.bindingId ?? (await api.setup.bindModel(option.magpieModelId)).id;
+}
+
+export interface Bot {
+  id: string;
+  name: string;
+  avatarId: number;
+  runtimeType: string;
+  modelBindingId?: string | null;
+}
+
+export interface SetupStatus {
+  completed: boolean;
+  verificationModelId: string | null;
+  gatewayConfigured: boolean;
+  bindings: ModelBinding[];
+}
+
+export type SetupConnections = {
+  connections: { id: string; name: string; vendor: string; kind: 'subscription' | 'api'; accounts: { user: string; plan?: string }[] }[];
+  models: { id: string; name: string; providerId: string }[];
+};
+export type SetupSignIn = {
+  id: string; agent: 'codex' | 'claude' | 'gemini'; state: string; url?: string; code?: string;
+  pasteCallback?: boolean; pasteCode?: boolean; user?: string;
+};
+export type SetupProvider = {
+  name: string; key: string; protocol: 'openai' | 'responses' | 'anthropic' | 'gemini'; baseUrl: string; modelId?: string;
+  preset?: 'openrouter' | 'opencode-go' | 'volcengine';
+  region?: 'api' | 'coding' | 'agent';
+};
 
 export type ScheduledJobFields = {
   name: string;
@@ -87,12 +148,30 @@ export async function apiCall(endpoint: string, options?: RequestInit) {
 }
 
 export const api = {
+  setup: {
+    status: (): Promise<SetupStatus> => apiCall('/setup', { signal: AbortSignal.timeout(10_000) }),
+    complete: (modelBindingId: string): Promise<{ completed: boolean }> =>
+      apiCall('/setup/complete', { method: 'POST', body: JSON.stringify({ modelBindingId }), signal: AbortSignal.timeout(70_000) }),
+    connections: (): Promise<SetupConnections> => apiCall('/setup/connections', { signal: AbortSignal.timeout(70_000) }),
+    signIn: (agent: SetupSignIn['agent']): Promise<SetupSignIn> => apiCall('/setup/connections/signin', {
+      method: 'POST', body: JSON.stringify({ agent }), signal: AbortSignal.timeout(70_000) }),
+    signInStatus: (id: string): Promise<SetupSignIn> => apiCall(`/setup/connections/signin/${encodeURIComponent(id)}`, {
+      signal: AbortSignal.timeout(15_000) }),
+    signInCallback: (id: string, url: string) => apiCall(`/setup/connections/signin/${encodeURIComponent(id)}/callback`, {
+      method: 'POST', body: JSON.stringify({ url }), signal: AbortSignal.timeout(70_000) }),
+    cancelSignIn: (id: string) => apiCall(`/setup/connections/signin/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+    addProvider: (data: SetupProvider): Promise<{ providerId: string }> => apiCall('/setup/connections/provider', {
+      method: 'POST', body: JSON.stringify(data), signal: AbortSignal.timeout(70_000) }),
+    bindModel: (modelId: string): Promise<{ id: string }> => apiCall('/setup/connections/model', {
+      method: 'POST', body: JSON.stringify({ modelId }), signal: AbortSignal.timeout(70_000) }),
+  },
   scheduledJobs: {
     list: (): Promise<ScheduledJob[]> => apiCall('/scheduled-jobs'),
     setEnabled: (id: string, enabled: boolean): Promise<ScheduledJob> =>
       apiCall(`/scheduled-jobs/${id}/${enabled ? 'resume' : 'pause'}`, { method: 'POST' }),
   },
   modelBindings: {
+    catalog: (): Promise<ModelCatalog> => apiCall('/model-catalog', { signal: AbortSignal.timeout(70_000) }),
     list: (): Promise<ModelBinding[]> => apiCall('/model-bindings'),
     create: (data: { name: string; magpieModelId: string }): Promise<ModelBinding> =>
       apiCall('/model-bindings', {
@@ -103,7 +182,11 @@ export const api = {
 
   bots: {
     list: () => apiCall('/bots'),
-    get: (id: string) => apiCall(`/bots/${id}`),
+    get: (id: string): Promise<Bot> => apiCall(`/bots/${id}`),
+    updateModel: (id: string, modelBindingId: string): Promise<Bot> => apiCall(`/bots/${id}/model`, {
+      method: 'PATCH',
+      body: JSON.stringify({ modelBindingId }),
+    }),
     create: (data: { name: string; runtimeType: string; modelBindingId?: string; avatarId: number }, locale: string): Promise<{ defaultChannel: Channel }> =>
       apiCall('/bots', {
         method: 'POST',
@@ -145,8 +228,12 @@ export const api = {
     getMembers: (channelId: string) => apiCall(`/channels/${channelId}/members`),
     getMessages: (channelId: string, limit = 100) =>
       apiCall(`/channels/${channelId}/messages?limit=${limit}`),
-    getConversation: (channelId: string): Promise<{ messages: ChatMessage[]; pendingReplies: PendingReply[] }> =>
+    getConversation: (channelId: string): Promise<Conversation> =>
       apiCall(`/channels/${channelId}/messages?includePending=true`),
+    retryReply: (channelId: string, messageId: string, botId: string, attempts: number): Promise<{ accepted: boolean }> =>
+      apiCall(`/channels/${channelId}/messages/${messageId}/retry`, {
+        method: 'POST', body: JSON.stringify({ botId, attempts }),
+      }),
     postMessage: (channelId: string, content: string, attachments: { name: string; data: string }[] = [], parts?: MessagePart[]) =>
       apiCall(`/channels/${channelId}/messages`, {
         method: 'POST',

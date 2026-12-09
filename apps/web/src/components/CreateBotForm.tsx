@@ -8,7 +8,7 @@ import codexIcon from '@/assets/runtime-icons/codex.svg';
 import claudeCodeIcon from '@/assets/runtime-icons/claude-code.svg';
 import openCodeIcon from '@/assets/runtime-icons/opencode.svg';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type OnChannelCreated } from '../api';
+import { api, resolveModelBinding, type ModelOption, type OnChannelCreated } from '../api';
 
 const runtimeOptions = [
   { value: 'codex', name: 'Codex', icon: codexIcon },
@@ -22,7 +22,8 @@ export function CreateBotForm({ onChannelCreated, onCancel }: {
 }) {
   const { t, locale } = useI18n();
   const id = useId();
-  const [bindings, setBindings] = useState<any[]>([]);
+  const [bindings, setBindings] = useState<ModelOption[]>([]);
+  const [catalogUnavailable, setCatalogUnavailable] = useState(false);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState('');
   const [runtimeType, setRuntimeType] = useState('codex');
@@ -45,8 +46,8 @@ export function CreateBotForm({ onChannelCreated, onCancel }: {
   }, [inDialog]);
 
   useEffect(() => {
-    api.modelBindings.list()
-      .then(setBindings)
+    api.modelBindings.catalog()
+      .then((catalog) => { setBindings(catalog.options); setCatalogUnavailable(catalog.catalogUnavailable); })
       .catch((err) => console.error('Failed to load bot settings:', err));
   }, []);
 
@@ -61,10 +62,13 @@ export function CreateBotForm({ onChannelCreated, onCancel }: {
     setLoading(true);
 
     try {
+      const option = bindings.find((binding) => binding.id === modelBindingId);
+      if (!option) throw new Error(t('bots.invalidModel'));
+      const bindingId = await resolveModelBinding(option);
       const bot = await api.bots.create({
         name: name.trim(),
         runtimeType,
-        modelBindingId: modelBindingId || undefined,
+        modelBindingId: bindingId,
         avatarId,
       }, locale);
       onChannelCreated(bot.defaultChannel);
@@ -126,6 +130,7 @@ export function CreateBotForm({ onChannelCreated, onCancel }: {
                 {bindings.map((binding) => <SelectItem key={binding.id} value={binding.id}>{binding.name}</SelectItem>)}
               </SelectContent>
             </Select>
+            {catalogUnavailable && <p className="mt-2 text-xs text-muted-foreground">{t('models.catalogUnavailable')}</p>}
           </div>
         </>}
         {!onCancel && avatarField}

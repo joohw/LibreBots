@@ -11,6 +11,8 @@ import type { Preferences } from './preferences';
 import type { Accent, Appearance, Colors } from './theme';
 import { IconButton } from './ui';
 import { usePolling } from './usePolling';
+import { useTranslation } from './i18n';
+import { SetupScreen } from './SetupScreen';
 
 export type SettingsPage = 'menu' | 'channels' | 'jobs' | 'models' | 'language' | 'appearance';
 
@@ -98,12 +100,14 @@ function MenuRow({ name, detail, icon, colors, onPress }: {
 
 function ModelSettings({ api, colors }: { api: Api; colors: Colors }) {
   const labels = useLabels();
-  const models = usePolling(api.models, 30000, true);
+  const t = useTranslation();
+  const models = usePolling(api.catalog, 30000, true);
   const [name, setName] = useState('');
   const [model, setModel] = useState('');
   const action = useAction();
   return (
     <>
+      <SetupScreen api={api} colors={colors} />
       <FormCard title={labels.addModel} colors={colors}>
         <Field label={labels.name} colors={colors} value={name} onChangeText={setName} />
         <Field label={labels.modelId} colors={colors} value={model} onChangeText={setModel} autoCapitalize="none" />
@@ -117,9 +121,10 @@ function ModelSettings({ api, colors }: { api: Api; colors: Colors }) {
         <Feedback colors={colors} message={action.error} error />
       </FormCard>
       <FormCard title={labels.models} colors={colors}>
+        {models.data?.catalogUnavailable && <Feedback message={t('models.catalogUnavailable')} colors={colors} />}
         {models.failed ? <Feedback message={labels.toolsError} colors={colors} error retry={models.refresh} />
           : !models.data ? <ActivityIndicator color={colors.primary} />
-            : models.data.length ? models.data.map((model) => (
+            : models.data.options.length ? models.data.options.map((model) => (
               <View key={model.id}>
                 <Text style={{ color: colors.foreground, fontWeight: '600' }}>{model.name}</Text>
                 <Text style={{ color: colors.muted }}>{model.magpieModelId}</Text>

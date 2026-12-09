@@ -11,6 +11,7 @@ import { useLabels } from './labels';
 import type { Colors } from './theme';
 import { IconButton } from './ui';
 import { usePolling } from './usePolling';
+import { AgentModelSettings } from './AgentModelSettings';
 
 export function BotDetailScreen({ api, bot, foreground, colors, onBack }: {
   api: Api; bot: Bot; foreground: boolean; colors: Colors; onBack: () => void;
@@ -36,6 +37,7 @@ export function BotDetailScreen({ api, bot, foreground, colors, onBack }: {
               <BotAvatar id={bot.avatarId} size={96} animate={active} phase={activity[bot.id]?.phase} />
               <Text style={[styles.name, { color: colors.foreground }]}>{bot.name}</Text>
             </View>
+            <AgentModelSettings api={api} botId={bot.id} colors={colors} />
             <FormCard title={labels.routines} colors={colors}>
               {jobs.failed && !routines ? <Feedback message={labels.toolsError} colors={colors} error retry={jobs.refresh} />
                 : !routines ? <ActivityIndicator color={colors.primary} />

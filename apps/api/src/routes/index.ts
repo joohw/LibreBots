@@ -7,6 +7,8 @@ import { parseChannelMessage } from '../services/channel-routing';
 import { decodeAttachments } from '../services/message-attachments';
 import { configuredMagpieGateway } from '../services/runtimes/magpie';
 import { MessageBus } from '../services/redis';
+import { createSetupRoutes } from '../services/setup';
+import { createModelCatalogRoutes } from '../services/model-catalog';
 import {
   CreateRoleSchema,
   CreateBotSchema,
@@ -15,12 +17,15 @@ import {
   AddChannelMemberSchema,
   BotAvatarSchema,
   PostMessageSchema,
-  CreateModelBindingSchema
+  CreateModelBindingSchema,
+  RuntimeType
 } from '@multi-agent/shared';
 
 export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, logger: Logger): Router {
   const router = Router();
   const pool = db.getPool();
+  router.use('/setup', createSetupRoutes(db));
+  router.use('/model-catalog', createModelCatalogRoutes(db));
 
   const roleRepo = new RoleRepository(pool);
   const botRepo = new BotRepository(pool);
@@ -160,6 +165,27 @@ export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, 
         return res.status(404).json({ error: 'Bot not found' });
       }
       res.json(bot);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/bots/:id/model', async (req, res, next) => {
+    const input = z.object({ modelBindingId: z.string().uuid() }).strict().safeParse(req.body);
+    if (!input.success || !z.string().uuid().safeParse(req.params.id).success) {
+      return res.status(400).json({ error: 'bots.invalidModel' });
+    }
+    try {
+      const bot = await botRepo.findById(req.params.id);
+      if (!bot) return res.status(404).json({ error: 'Bot not found' });
+      if (![RuntimeType.CODEX, RuntimeType.CLAUDE_CODE, RuntimeType.OPENCODE].includes(bot.runtimeType)) {
+        return res.status(400).json({ error: 'bots.modelUnsupported' });
+      }
+      const binding = await modelBindingRepo.findById(input.data.modelBindingId);
+      if (!binding) return res.status(404).json({ error: 'bots.modelNotFound' });
+      const updated = await botRepo.updateModelBinding(bot.id, binding.id);
+      if (!updated) return res.status(404).json({ error: 'Bot not found' });
+      res.json(updated);
     } catch (err) {
       next(err);
     }
@@ -411,6 +437,18 @@ export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, 
     }
   });
 
+  router.post('/channels/:id/messages/:messageId/retry', async (req, res, next) => {
+    const uuid = z.string().uuid();
+    const input = z.object({ botId: uuid, attempts: z.number().int().positive() }).strict().safeParse(req.body);
+    if (!input.success || !uuid.safeParse(req.params.id).success || !uuid.safeParse(req.params.messageId).success) {
+      return res.status(400).json({ error: 'chat.retryUnavailable' });
+    }
+    try {
+      await orchestrator.retryReply(req.params.id, req.params.messageId, input.data.botId, input.data.attempts);
+      res.status(202).json({ accepted: true });
+    } catch (error) { next(error); }
+  });
+
   router.get('/channels/:id/attachments/:attachmentId', async (req, res, next) => {
     try {
       const { id, attachmentId } = req.params;
@@ -434,7 +472,8 @@ export function createRoutes(db: DatabaseClient, orchestrator: BotOrchestrator, 
       if (includePending) {
         const members = await channelRepo.getMembers(req.params.id);
         const pendingReplies = orchestrator.getPendingReplies(req.params.id).filter(({ id }) => members.includes(id));
-        res.set('Cache-Control', 'no-store').json({ messages, pendingReplies });
+        const replies = await orchestrator.chatReplies.list(req.params.id, messages.map((message) => message.id));
+        res.set('Cache-Control', 'no-store').json({ messages, pendingReplies, replies });
       } else {
         res.json(messages);
       }

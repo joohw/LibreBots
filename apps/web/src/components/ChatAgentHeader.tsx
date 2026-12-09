@@ -1,5 +1,7 @@
 import { BotAvatar } from '@/components/BotAvatar';
 import { ChatDetailPanel } from '@/components/ChatDetailPanel';
+import { AgentModelSettings } from '@/components/AgentModelSettings';
+import { WorkspaceDesktop } from '@/components/WorkspaceDesktop';
 import { translateError, useI18n } from '@/i18n';
 import { api, type ScheduledJob } from '@/api';
 import { ChevronRight, Clock3 } from 'lucide-react';
@@ -87,6 +89,7 @@ export function ChatAgentHeader({ agents, channelId }: { agents: ChatAgent[]; ch
   return (
     <header className="chat-agent-header">
       <div className="chat-agent-lane">
+        <WorkspaceDesktop />
         {agents.map((agent) => (
           <Dialog.Root key={agent.id}>
             <Dialog.Trigger className="chat-agent-trigger">
@@ -96,6 +99,7 @@ export function ChatAgentHeader({ agents, channelId }: { agents: ChatAgent[]; ch
             </Dialog.Trigger>
             <ChatDetailPanel title={agent.name} profile
               avatar={<BotAvatar id={agent.avatarId} botId={agent.id} className="size-14 shrink-0" />}>
+              <AgentModelSettings botId={agent.id} />
               <AgentRoutines botId={agent.id} channelId={channelId} />
             </ChatDetailPanel>
           </Dialog.Root>

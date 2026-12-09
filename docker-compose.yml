@@ -62,6 +62,8 @@ services:
       context: .
       dockerfile: deploy/Dockerfile.workspace
     container_name: multi-agent-workspace
+    restart: unless-stopped
+    shm_size: '512mb'
     volumes:
       - "${AGENT_WORKSPACE_DIR:-./agent-workspace}:/workspace"
 
@@ -79,7 +81,11 @@ services:
       REDIS_URL: redis://redis:6379
       API_PORT: 3000
       DOCKER_NETWORK: multi-agent-platform_default
+      WORKSPACE_DESKTOP_HOST: multi-agent-workspace
+      DESKTOP_ALLOWED_ORIGINS: ${DESKTOP_ALLOWED_ORIGINS:-}
       MAGPIE_GATEWAY_KEY: ${MAGPIE_GATEWAY_KEY:-}
+      MAGPIE_ADMIN_KEY: ${MAGPIE_ADMIN_KEY:-}
+      SETUP_ALLOWED_ORIGINS: ${SETUP_ALLOWED_ORIGINS:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     ports:

@@ -1,0 +1,15 @@
+.git
+.local-dev
+.env
+.env.*
+!.env.example
+**/node_modules
+**/dist
+**/build
+**/*.log
+**/*.tsbuildinfo
+agent-workspace
+expo/.expo
+expo/android
+expo/ios
+expo/dist-*
